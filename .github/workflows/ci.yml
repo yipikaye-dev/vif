@@ -1,0 +1,111 @@
+name: Vif CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / PDF ${{ matrix.pdf }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+        pdf: ['OFF', 'ON']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo locale-gen en_US.UTF-8
+          sudo apt-get install -y cmake curl openssl pkg-config ripgrep python3 zsh libcurl4-openssl-dev libssl-dev libpcre2-dev zlib1g-dev libzstd-dev
+      - if: runner.os == 'macOS'
+        run: |
+          brew install pkgconf pcre2 openssl@3 ripgrep zstd
+          echo "$(brew --prefix openssl@3)/bin" >> "$GITHUB_PATH"
+      - if: matrix.pdf == 'ON' && runner.os == 'Linux'
+        run: sudo apt-get install -y libpoppler-cpp-dev
+      - if: matrix.pdf == 'ON' && runner.os == 'macOS'
+        run: brew install poppler
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DVIF_ENABLE_PDF=${{ matrix.pdf }}
+      - run: cmake --build build --target vif --parallel 4
+      - name: Check Linux launcher and engine dependencies
+        if: runner.os == 'Linux'
+        run: |
+          readelf -d build/vif | awk '/NEEDED/ && !/\[libc\.so\.6\]/ {print; exit 1}'
+          readelf -d build/vifd > "$RUNNER_TEMP/needed"
+          if grep -F 'libcurl.so' "$RUNNER_TEMP/needed"; then
+            echo 'Unexpected eager libcurl dependency'
+            exit 1
+          fi
+      - name: Check macOS launcher only links libSystem
+        if: runner.os == 'macOS'
+        run: |
+          otool -L build/vif | awk 'NR==2 {sys=($1=="/usr/lib/libSystem.B.dylib")} END {exit !(NR==2 && sys)}'
+      - name: Check contributor fixtures, demo and a clean standalone home
+        shell: bash
+        run: |
+          build/vif filter --test tests/fixtures/filters
+          build/vif demo
+          bin="$PWD/build/vif"
+          home=$(mktemp -d)
+          cd "$home"
+          env -i HOME="$home" PATH=/usr/bin:/bin VIF_NO_DAEMON=1 "$bin" doctor --json |
+            node -e 'const r=JSON.parse(require("fs").readFileSync(0)); if (!r.ok || r.checks.some(c=>["WARN","FAIL"].includes(c.status))) {console.error(r); process.exit(1)}'
+      - name: Test both locales
+        run: |
+          LC_ALL=C ctest --test-dir build --output-on-failure --no-tests=error
+          LC_ALL=en_US.UTF-8 ctest --test-dir build --output-on-failure --no-tests=error
+      - run: cmake --install build --component vif --prefix "$RUNNER_TEMP/vif"
+      - name: Verify installed launcher and engine work together
+        run: |
+          version=$(sh packaging/version.sh)
+          for program in vif vifd; do
+            test "$("$RUNNER_TEMP/vif/bin/$program" --version)" = "vif $version"
+            test "$("$RUNNER_TEMP/vif/bin/$program" --build-id)" = "$(git rev-parse HEAD | cut -c1-12)"
+          done
+          for bypass in 0 1; do
+            VIF_NO_DAEMON="$bypass" "$RUNNER_TEMP/vif/bin/vif" read examples/workers.log | cmp - examples/workers.log
+          done
+
+  sanitizers:
+    name: macOS / ${{ matrix.sanitizer }}
+    runs-on: macos-15
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer: ['address,undefined', 'thread']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          brew install pkgconf pcre2 openssl@3 ripgrep zstd
+          echo "$(brew --prefix openssl@3)/bin" >> "$GITHUB_PATH"
+      - name: Build and run instrumented tests
+        env:
+          SANITIZERS: ${{ matrix.sanitizer }}
+        run: |
+          cmake -S . -B build -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release -DVIF_SANITIZERS="$SANITIZERS"
+          cmake --build build --target vif --parallel 4
+          LC_ALL=C ctest --test-dir build --output-on-failure --no-tests=error
+          LC_ALL=en_US.UTF-8 ctest --test-dir build --output-on-failure --no-tests=error

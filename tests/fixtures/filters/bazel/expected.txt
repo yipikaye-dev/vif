@@ -1,0 +1,7 @@
+[147 / 153] Testing //src/queue:delivery_test; WARNING: test size too small
+FAIL: //src/queue:delivery_test (see bazel-testlogs/src/queue/delivery_test/test.log)
+INFO: Elapsed time: 6.042s, Critical Path: 5.47s
+INFO: Build completed, 1 test FAILED, 153 total actions
+//src/queue:delivery_test                                                FAILED in 3.7s
+  bazel-testlogs/src/queue/delivery_test/test.log
+Executed 4 out of 6 tests: 5 tests pass and 1 fails locally.

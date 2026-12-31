@@ -1,0 +1,195 @@
+name: Standalone binaries
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+', 'v[0-9]+.[0-9]+.[0-9]+-beta.[0-9]+']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      commit: ${{ steps.check.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check version and release prerequisites
+        id: check
+        shell: bash
+        run: |
+          version=$(sh packaging/version.sh)
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            if [[ "$GITHUB_REF" != "refs/tags/v$version" ]]; then
+              echo "::error::The pushed tag must match CMake version v$version"
+              exit 1
+            fi
+            if [[ ! -s LICENSE || -L LICENSE ]] || ! git ls-files --error-unmatch LICENSE; then
+              echo "::error::A version tag must include a nonempty LICENSE file"
+              exit 1
+            fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  package:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: macos-arm64
+          - os: ubuntu-24.04
+            target: linux-x86_64
+            platform: linux/amd64
+          - os: ubuntu-24.04-arm
+            target: linux-arm64
+            platform: linux/arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      PACKAGE: vif-${{ needs.prepare.outputs.version }}-${{ matrix.target }}
+      VIF_BUILD_ID: ${{ needs.prepare.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: false
+      - if: runner.os == 'macOS'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - if: runner.os == 'macOS'
+        run: |
+          brew install pkgconf pcre2 openssl@3 ripgrep zstd
+          export PATH="$(brew --prefix openssl@3)/bin:$PATH"
+          sh packaging/release.sh
+      - name: Optional Developer ID signing and Apple notarization
+        if: runner.os == 'macOS'
+        env:
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: bash packaging/sign-macos.sh
+      - if: runner.os == 'Linux'
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          docker build --platform "$PLATFORM" -f packaging/linux.Dockerfile -t vif-release packaging
+          mkdir -p dist
+          docker run --rm --platform "$PLATFORM" --env GITHUB_REPOSITORY --env VIF_BUILD_ID \
+            -v "$PWD:/src:ro" -v "$PWD/dist:/dist" \
+            vif-release sh packaging/release.sh /build /dist
+      - name: Verify checksum and run extracted pair on host
+        shell: bash
+        working-directory: dist
+        run: |
+          test -s "$PACKAGE.tar.gz"
+          shasum -a 256 -c "$PACKAGE.tar.gz.sha256"
+          tar -xzf "$PACKAGE.tar.gz" -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/$PACKAGE"
+          for program in vif vifd; do
+            test -x "$program"
+            test ! -L "$program"
+            test "$("./$program" --version)" = "vif ${{ needs.prepare.outputs.version }}"
+            test "$("./$program" --build-id)" = "${VIF_BUILD_ID:0:12}"
+          done
+          ./vif read examples/workers.log | cmp - examples/workers.log
+          ./vif demo
+          ./vif filter --test tests/fixtures/filters
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            cmp LICENSE "$GITHUB_WORKSPACE/LICENSE"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vif-${{ matrix.target }}
+          path: |
+            dist/${{ env.PACKAGE }}.tar.gz
+            dist/${{ env.PACKAGE }}.tar.gz.sha256
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+
+  formula:
+    needs: [prepare, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: vif-*
+          merge-multiple: true
+          path: dist
+      - name: Verify release digests and render the Homebrew formula
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          sh packaging/formula.sh dist
+          ruby -c dist/vif.rb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vif-homebrew
+          path: dist/vif.rb
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    needs: [prepare, package, formula]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: vif-*
+          merge-multiple: true
+          path: dist
+      - name: Verify all downloads and publish the version tag
+        working-directory: dist
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          COMMIT: ${{ needs.prepare.outputs.commit }}
+        run: |
+          tag="v$VERSION"
+          [[ "$GITHUB_REF" == "refs/tags/$tag" ]]
+          [[ "$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)" == "$COMMIT" ]]
+          test -s vif.rb
+          assets=(vif.rb)
+          for target in macos-arm64 linux-x86_64 linux-arm64; do
+            file="vif-$VERSION-$target.tar.gz"
+            sha256sum "$file" | cmp - "$file.sha256"
+            assets+=("$file" "$file.sha256")
+          done
+          # A retry may resume a draft. Never replace published binaries.
+          if draft=$(gh release view "$tag" --json isDraft --jq .isDraft); then
+            if [[ "$draft" == false ]]; then
+              echo "Release $tag already published"
+              exit 0
+            fi
+          else
+            gh release create "$tag" --verify-tag --draft --title "vif $tag" --generate-notes
+          fi
+          gh release upload "$tag" "${assets[@]}" --clobber
+          publish=(--draft=false)
+          if [[ "$VERSION" == *-beta.* ]]; then publish+=(--prerelease --latest=false); fi
+          gh release edit "$tag" "${publish[@]}"

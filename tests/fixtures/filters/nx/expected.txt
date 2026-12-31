@@ -1,0 +1,16 @@
+> nx run storefront:test
+ FAIL   storefront  apps/storefront/src/app/cart/totals.spec.ts
+  cart totals
+    ✕ applies a coupon only once (4 ms)
+  ● cart totals › applies a coupon only once
+    expect(received).toBe(expected)
+    Expected: 4500
+    Received: 4000
+      at Object.<anonymous> (src/app/cart/totals.spec.ts:47:21)
+Test Suites: 1 failed, 11 passed, 12 total
+Tests:       1 failed, 2 skipped, 75 passed, 78 total
+Snapshots:   0 total
+Time:        3.108 s
+ NX   Running target test for project storefront failed
+Failed tasks:
+- storefront:test

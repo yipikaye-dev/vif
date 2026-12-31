@@ -1,0 +1,23 @@
+09:15:20  Running with dbt=1.9.1
+09:15:20  Registered adapter: postgres=1.9.0
+09:15:21  Found 18 models, 43 data tests, 7 sources, 328 macros
+09:15:21  Concurrency: 2 threads (target='ci')
+09:15:21
+09:15:21  1 of 5 START test not_null_orders_order_id ................................... [RUN]
+09:15:21  2 of 5 START test not_null_orders_customer_id ................................ [RUN]
+09:15:21  1 of 5 PASS not_null_orders_order_id ................................. [PASS in 0.06s]
+09:15:21  3 of 5 START test unique_orders_order_id ..................................... [RUN]
+09:15:21  2 of 5 PASS not_null_orders_customer_id .............................. [PASS in 0.07s]
+09:15:21  4 of 5 START test relationships_orders_customer_id__id__ref_customers_ ........ [RUN]
+09:15:21  3 of 5 FAIL 2 unique_orders_order_id ............................... [FAIL 2 in 0.08s]
+09:15:21  5 of 5 START test not_null_orders_placed_at .................................. [RUN]
+09:15:21  4 of 5 PASS relationships_orders_customer_id__id__ref_customers_ ...... [PASS in 0.11s]
+09:15:21  5 of 5 PASS not_null_orders_placed_at ................................ [PASS in 0.05s]
+09:15:21
+09:15:21  Finished running 5 data tests in 0 hours 0 minutes and 0.33 seconds (0.33s).
+09:15:21  Completed with 1 error, 0 partial successes, and 0 warnings:
+09:15:21
+09:15:21  Failure in test unique_orders_order_id (models/orders.yml)
+09:15:21    Got 2 results, configured to fail if != 0
+09:15:21    compiled code at target/compiled/shop/models/orders.yml/unique_orders_order_id.sql
+09:15:21  Done. PASS=4 WARN=0 ERROR=1 SKIP=0 TOTAL=5

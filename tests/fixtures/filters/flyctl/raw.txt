@@ -1,0 +1,17 @@
+2026-03-04T10:02:17Z app[5683] lhr [info]Listening on port 8080
+2026-03-04T10:02:20Z app[5683] lhr [info]GET /health 200 1ms
+2026-03-04T10:02:25Z app[5683] lhr [info]GET /readyz 200 2ms
+2026-03-04T10:02:30Z app[5683] lhr [info]GET /health 200 2ms
+2026-03-04T10:02:40Z app[5683] lhr [info]GET /healthz 200 1ms
+2026-03-04T10:02:50Z app[5683] lhr [info]GET /health 200 1ms
+2026-03-04T10:03:00Z app[5683] lhr [info]GET /health 200 1ms
+2026-03-04T10:03:01Z app[5683] lhr [info]GET /orders/8 200 24ms
+2026-03-04T10:03:10Z app[5683] lhr [info]GET /health 200 1ms
+2026-03-04T10:03:20Z app[5683] lhr [info]GET /health 200 warning: queue lag 82s
+2026-03-04T10:03:30Z app[5683] lhr [info]GET /readyz 503 93ms
+2026-03-04T10:03:30Z app[5683] lhr [error]queue unavailable
+2026-03-04T10:03:30Z app[5683] lhr [error]queue unavailable
+2026-03-04T10:03:30Z app[5683] lhr [error]queue unavailable
+2026-03-04T10:03:33Z app[5683] lhr [info]Reconnected to queue
+2026-03-04T10:03:40Z app[5683] lhr [info]GET /health 200 1ms
+2026-03-04T10:03:45Z app[5683] lhr [info]GET /readyz 200 1ms

@@ -1,0 +1,11 @@
+Running with dbt=1.9.1
+Registered adapter: postgres=1.9.0
+Found 18 models, 43 data tests, 7 sources, 328 macros
+Concurrency: 2 threads (target='ci')
+3 of 5 FAIL 2 unique_orders_order_id ............................... [FAIL 2 in 0.08s]
+Finished running 5 data tests in 0 hours 0 minutes and 0.33 seconds (0.33s).
+Completed with 1 error, 0 partial successes, and 0 warnings:
+Failure in test unique_orders_order_id (models/orders.yml)
+  Got 2 results, configured to fail if != 0
+  compiled code at target/compiled/shop/models/orders.yml/unique_orders_order_id.sql
+Done. PASS=4 WARN=0 ERROR=1 SKIP=0 TOTAL=5

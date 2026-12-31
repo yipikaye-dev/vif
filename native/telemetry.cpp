@@ -1,0 +1,509 @@
+#include "telemetry.hpp"
+#include "telemetry_settings.hpp"
+#include "telemetry_store.hpp"
+#include "heartbeat.hpp"
+#include "report_store.hpp"
+#include "daemon_start.h"
+#include "error_class.hpp"
+#include "../web/curl_api.hpp"
+#include "../web/proxy_http.hpp"
+#include <algorithm>
+#include <optional>
+#include <charconv>
+#include <condition_variable>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <sys/file.h>
+#include <thread>
+
+namespace vif::telemetry {
+namespace {
+using std::string;
+using View = std::string_view;
+#ifdef __APPLE__
+constexpr auto os = "macos";
+#else
+constexpr auto os = "linux";
+#endif
+#if defined(__aarch64__)
+constexpr auto arch = "arm64";
+#elif defined(__x86_64__)
+constexpr auto arch = "x86_64";
+#else
+constexpr auto arch = "other";
+#endif
+
+bool digit(char c) {return c>='0' && c<='9';}
+
+struct File {
+    int fd;
+    ~File() { if (fd>=0) close(fd); }
+};
+
+bool uuid(View id) {
+    if (id.size()!=36 || id[14]!='4' || View("89ab").find(id[19])==View::npos) return false;
+    for(size_t i=0;i<id.size();++i) {
+        if(i==8 || i==13 || i==18 || i==23) { if(id[i]!='-') return false; }
+        else if(!digit(id[i]) && (id[i]<'a' || id[i]>'f')) return false;
+    }
+    return true;
+}
+
+string identity(const Config& cfg,bool create) try {
+    if (!cfg.label.empty()) return cfg.label;
+    if (cfg.home.size()<2 || cfg.home.front()!='/') return {};
+    File root{open_store(cfg.home+"/.cache/vif",create)};
+    if (root.fd<0) return {};
+    constexpr auto name="telemetry-id";
+    lock_store(root.fd,create);
+    auto saved=read_private(root.fd,name,37);
+    if (!saved.empty()) {
+        if (saved.back()=='\n') saved.pop_back();
+        return uuid(saved)?saved:string{};
+    }
+    if (!create) return {};
+    File random{open("/dev/urandom",O_RDONLY|O_CLOEXEC)};
+    unsigned char b[16];
+    if(random.fd<0 || read(random.fd,b,sizeof b)!=sizeof b) return {};
+    b[6]=(b[6]&15)|64; b[8]=(b[8]&63)|128;
+    string s;
+    for(int i=0;i<16;++i) {
+        static constexpr auto hex="0123456789abcdef";
+        if (i==4 || i==6 || i==8 || i==10) s+='-';
+        s+=hex[b[i]>>4]; s+=hex[b[i]&15];
+    }
+    publish_private(root.fd,name,s);
+    return s;
+} catch (...) { return {}; }
+
+// Only these enumerated values and numbers ever reach the queue. Never pass
+// a local usage row, JSON request, argv, server text or credential to it.
+const char* kind(View cmd) {
+    for (auto s:{"read","search","locate","pack","agg","code_query","web_query","web",
+                "check","run","filter","bypass","route","blob"}) if (cmd==s) return s;
+    return "other";
+}
+const char* provider(View url) {
+    auto start=url.find("://");
+    if (start==View::npos) return "other";
+    url.remove_prefix(start+3);
+    auto host=url.substr(0,url.find_first_of(":/"));
+    if (host=="openrouter.ai") return "openrouter";
+    if (host=="api.openai.com") return "openai";
+    if (host=="api.anthropic.com") return "anthropic";
+    if (host=="127.0.0.1" || host=="localhost") return "local";
+    return "other";
+}
+
+struct Event {
+    const char *name="vif_telemetry_test", *command=nullptr, *transport=nullptr,
+               *host=nullptr, *shaper=nullptr, *error="none";
+    uint64_t raw=0,out=0,tools=0,secrets=0,recalls=0;
+    int code=0,status=0;
+    double ms=0,ratio=-1;
+    const Json* summary=nullptr; // Borrowed only during serialization.
+    void append(Json& batch,const string& id) const {
+        Json props={{"distinct_id",id},{"$geoip_disable",true},{"$ip","0.0.0.0"},
+                    {"$process_person_profile",false},{"os",os},{"arch",arch},{"vif_version",VIF_VERSION}};
+        if (summary) {
+            props.update(*summary);
+            batch.push_back({{"event",name},{"properties",std::move(props)}});
+            return;
+        }
+        Json shared=props;
+        if(command || host) {
+            props.update(Json{{"duration_ms",ms},{"raw_bytes",raw},{"out_bytes",out},
+                              {"saved_bytes",raw>out?raw-out:0},{"error_class",error}});
+        }
+        if(command) props.update(Json{{"command_kind",command},{"transport",transport},{"exit_code",code}});
+        if(host) props.update(Json{{"provider_host_kind",host},{"http_status",status},
+            {"pruned_tools_bytes",tools},{"cache_read_ratio",ratio<0?Json(nullptr):Json(ratio)},
+            {"output_shaper_mode",shaper},{"secret_redactions",secrets},{"recall_count",recalls}});
+        batch.push_back({{"event",name},{"properties",std::move(props)}});
+        if(View(error)!="none" || code!=0) {
+            shared.update(Json{{"component",host?"proxy":"cli"},{"error_class",error},
+                               {"http_status",status},{"exit_code",code}});
+            batch.push_back({{"event","vif_error"},{"properties",std::move(shared)}});
+        }
+    }
+};
+
+// An event waiting behind a slow collector must never inherit a new
+// destination or a broader policy. Config writes replace the inode.
+string generation() {
+    struct stat st{};
+    auto path=config_path();
+    if (path.empty()) return {};
+    if (lstat(path.c_str(),&st)) return errno==ENOENT?"absent":"";
+#ifdef __APPLE__
+    auto t=st.st_ctimespec;
+#else
+    auto t=st.st_ctim;
+#endif
+    return std::to_string(st.st_dev)+"."+std::to_string(st.st_ino)+"."+
+           std::to_string(t.tv_sec)+"."+std::to_string(t.tv_nsec);
+}
+
+// A queued job owns only the caller's settings, never its original frame,
+// arguments or stdin. Resolve the file at send time, including on a warm proxy.
+struct Caller {
+    const string revision=generation();
+    std::vector<string> values;
+    request::Context scope{};
+    Caller() {
+        if (!request::active) return;
+        scope.cwd=request::active->cwd;
+        constexpr const char* keys[]={"HOME","VIF_LOG","VIF_PROXY_URL",VIF_METRIC_KEYS};
+        values.reserve(std::size(keys));
+        for (auto key:keys) if (auto v=request::env(key)) {
+            if (strlen(v)>PATH_MAX) throw std::invalid_argument("Invalid telemetry setting");
+            values.emplace_back(v);
+            scope.env.emplace_back(key,values.back().c_str());
+        }
+    }
+    bool operator==(const Caller& other) const {
+        if (revision!=other.revision || scope.cwd!=other.scope.cwd || values!=other.values) return false;
+        for (size_t i=0;i<values.size();++i)
+            if (scope.env[i].first!=other.scope.env[i].first) return false;
+        return true;
+    }
+};
+struct Job {
+    Event event;
+    std::optional<reports::Failure> failure;
+    std::unique_ptr<Caller> caller=std::make_unique<Caller>();
+};
+using Jobs=std::vector<Event>;
+
+Json payload(const Config& cfg,const Jobs& jobs,bool dry) {
+    string id=identity(cfg,!dry);
+    if (id.empty()) {
+        if(!dry) return nullptr;
+        id="[anonymous]";
+    }
+    Json batch=Json::array();
+    for (auto& event:jobs) event.append(batch,id);
+    return {{"api_key",dry?"[redacted]":cfg.key},{"batch",std::move(batch)}};
+}
+
+size_t discard(char*,size_t n,size_t size,void*) { return n*size; }
+long post(const Config& cfg,const Jobs& jobs) noexcept {
+    try {
+        auto body=payload(cfg,jobs,false);
+        if(body.is_null()) return 0;
+        auto wire=body.dump();
+        const auto url=cfg.host+"/batch/";
+        web::ensure_curl();
+        const auto& c=web::curl_api();
+        std::unique_ptr<CURL,decltype(&curl_easy_cleanup)> client(c.easy_init(),c.easy_cleanup);
+        std::unique_ptr<curl_slist,decltype(&curl_slist_free_all)> headers(
+            c.slist_append(nullptr,"Content-Type: application/json"),c.slist_free_all);
+        auto h=client.get();
+        if(!h || !headers || c.easy_setopt(h,CURLOPT_URL,url.c_str()) ||
+           c.easy_setopt(h,CURLOPT_PROXY,"") || c.easy_setopt(h,CURLOPT_FOLLOWLOCATION,0L) ||
+           c.easy_setopt(h,CURLOPT_NOSIGNAL,1L) || c.easy_setopt(h,CURLOPT_CONNECTTIMEOUT_MS,400L) ||
+           c.easy_setopt(h,CURLOPT_TIMEOUT_MS,1000L) || c.easy_setopt(h,CURLOPT_HTTPHEADER,headers.get()) ||
+           c.easy_setopt(h,CURLOPT_WRITEFUNCTION,discard) || c.easy_setopt(h,CURLOPT_POSTFIELDS,wire.c_str()) ||
+           c.easy_perform(h)!=CURLE_OK) return 0;
+        long status=0;
+        if(c.easy_getinfo(h,CURLINFO_RESPONSE_CODE,&status)!=CURLE_OK) return 0;
+        return status;
+    } catch(...) {return 0;}
+}
+
+// The worker claims today *before* delivery. Failed sends consume the day
+// so an offline machine never retries on every invocation. No CLI waits here.
+void activity(Jobs jobs,View revision) {
+    auto cfg=config();
+    if (!cfg.ready() || revision.empty() || generation()!=revision) return;
+    if (cfg.mode!="full") jobs.clear();
+    Json summary;
+    if (claim_heartbeat()) {
+        summary=heartbeat_properties();
+        summary["build_id"]=VIF_BUILD_ID;
+        Event e;
+        e.name="vif_active_day";
+        e.summary=&summary;
+        jobs.push_back(e);
+    }
+    if (!jobs.empty() && generation()==revision) post(cfg,jobs);
+}
+
+// Bounded queues separate diagnostics from ordinary metrics. Batch only
+// callers with identical settings and working directories.
+class Queue {
+    std::mutex mutex;
+    std::condition_variable ready;
+    std::deque<Job> pending;
+    bool closing=false;
+    std::thread sender;
+    void work() {
+        for(;;) {
+            std::unique_lock lock(mutex);
+            ready.wait(lock,[&]{return closing || !pending.empty();});
+            if(pending.empty()) return;
+            auto job=std::move(pending.front());
+            pending.pop_front();
+            Jobs jobs{job.event};
+            while (!job.failure && !pending.empty() && !pending.front().failure &&
+                   jobs.size()<32 && *job.caller==*pending.front().caller) {
+                jobs.push_back(pending.front().event);
+                pending.pop_front();
+            }
+            bool last=closing;
+            lock.unlock();
+            if (!job.caller->scope.cwd.empty()) request::active=&job.caller->scope;
+            try {
+                if (job.failure) {
+                    if (job.caller->revision==generation()) deliver_report(*job.failure);
+                } else activity(std::move(jobs),job.caller->revision);
+            } catch (...) {}
+            request::active=nullptr;
+            if(last) return;
+        }
+    }
+public:
+
+    ~Queue() {
+        {std::lock_guard lock(mutex);closing=true;}
+        ready.notify_one();
+        if (sender.joinable()) sender.join();
+    }
+    void push(Job job) {
+        std::unique_lock lock(mutex,std::try_to_lock);
+        if (!lock || pending.size()>=128) return;
+        if (!sender.joinable()) sender=std::thread([this]{try{work();}catch(...){}});
+        pending.emplace_back(std::move(job));
+        ready.notify_one();
+    }
+};
+void enqueue(Event e) {
+    static Queue queue;
+    queue.push({e,{}});
+}
+
+Event run(View command,const char* transport,int64_t us,uint64_t in,uint64_t out,int exit,View error) {
+    Event e;
+    e.name="vif_cli_run"; e.command=kind(command);e.transport=transport;
+    e.ms=std::max<int64_t>(0,us)/1000.; e.raw=in; e.out=out;e.code=exit;
+    e.error=error_class(error);
+    return e;
+}
+
+// A short-lived engine cannot leave a network thread behind. Spawn only
+// for opted-in standalone commands. The child gets no terminal handles,
+// general environment, original arguments or paths on its command line.
+bool install_method(View method) {
+    return method=="curl" || method=="tarball" || method=="brew";
+}
+Json installation(const Config& cfg,View method) {
+    return {{"build_id",VIF_BUILD_ID},{"install_method",method},{"mode",cfg.mode},
+            {"auto_bugreport",cfg.automatic}};
+}
+
+void standalone(const char* kind,string numbers,const char* error) {
+    char image[4096];
+    if(!vif_image(image)) return;
+    File sink{open("/dev/null",O_RDWR|O_CLOEXEC)};
+    if(sink.fd<3) return;
+    const auto revision=generation();
+    if (revision.empty()) return;
+    std::vector<string> values={"VIF_METRIC_CHILD=1","VIF_METRIC_REVISION="+revision};
+    for (auto key:{"HOME","VIF_LOG",VIF_METRIC_KEYS})
+        if (auto value=std::getenv(key)) values.emplace_back(string(key)+"="+value);
+    std::vector<char*> env;
+    for (auto& value:values) env.push_back(value.data());
+    env.push_back(nullptr);
+    char* args[]={image,const_cast<char*>("--metric"),const_cast<char*>(kind),
+                  numbers.data(),const_cast<char*>(error),nullptr};
+    launch_child(image,sink.fd,args,env.data());
+}
+} // namespace
+
+void enqueue_report(reports::Failure failure) {
+    // Separate queue so a stalled metrics request cannot delay snapshots.
+    static Queue diagnostics;
+    diagnostics.push({{},failure});
+}
+
+Json preview_report(reports::Failure failure) {
+    auto cfg=config();
+    if (cfg.host.empty()) throw std::invalid_argument("Invalid telemetry configuration");
+    auto result=reports::prepare(failure,true);
+    Event e;
+    e.name="vif_bugreport_auto";
+    e.summary=&result.properties;
+    return payload(cfg,{e},true);
+}
+
+reports::Result deliver_report(reports::Failure failure) {
+    if (!reports::enabled()) return {};
+    auto result=reports::prepare(failure);
+    if (!result.saved) return result;
+    auto cfg=config();
+    if (cfg.ready() && cfg.automatic) {
+        Event e;
+        e.name="vif_bugreport_auto";
+        e.summary=&result.properties;
+        const auto status=post(cfg,{e});
+        result.sent=status>=200 && status<300;
+        result.reason=result.sent?"sent":"delivery_failed";
+        if (result.sent) reports::delivered();
+    } else if (cfg.reason && View(cfg.reason)=="invalid_config") result.reason="invalid_config";
+    return result;
+}
+
+void cli(View command,int64_t us,uint64_t in,uint64_t out,int exit,const char* failure) noexcept {
+    if (!enabled()) return;
+    try {
+        auto e=run(command,request::active?"daemon":"cli",us,in,out,exit,
+                   failure?failure:exit?"exit":"none");
+        if (request::active) enqueue(e);
+        else if (config().ready()) standalone(e.command,std::to_string(us)+" "+std::to_string(e.raw)+" "+
+            std::to_string(e.out)+" "+std::to_string(e.code),e.error);
+    }catch(...) {}
+}
+
+int receive(int argc,char** argv) noexcept {
+    try {
+        const bool fast=request::active;
+        if(fast ? argc!=4 : argc!=5 || !std::getenv("VIF_METRIC_CHILD")) return 1;
+        if (!fast) {
+            auto expected=std::getenv("VIF_METRIC_REVISION");
+            if (!expected || generation()!=expected) return 0;
+        }
+        View numbers=argv[3];
+        if (!fast && View(argv[2])=="--install" && install_method(numbers)) {
+            auto cfg=config();
+            if (!cfg.ready()) return 0;
+            auto summary=installation(cfg,numbers);
+            Event e;
+            e.name="vif_install";
+            e.summary=&summary;
+            post(cfg,{e});
+            return 0;
+        }
+        uint64_t fields[4]{};
+        for(auto& field:fields) {
+            auto [at,ec]=std::from_chars(numbers.data(),numbers.data()+numbers.size(),field);
+            if(ec!=std::errc{} || (at!=numbers.data()+numbers.size() && *at!=' ')) return 1;
+            numbers.remove_prefix(at-numbers.data());
+            if(!numbers.empty()) numbers.remove_prefix(1);
+        }
+        if(!numbers.empty() || fields[0]>INT64_MAX || fields[3]>255) return 1;
+        if(fast && fields[3] && reports::enabled())
+            reports::failed({reports::Component::cli,fields[3]==3?"truncated":"exit",int(fields[3])});
+        if(!enabled()) return 0;
+        auto e=run(argv[2],fast?"fast":"cli",fields[0],fields[1],fields[2],int(fields[3]),
+                   fast?(fields[3]?"exit":"none"):argv[4]);
+        if(fast) enqueue(e);
+        else activity({e},std::getenv("VIF_METRIC_REVISION"));
+        return 0;
+    } catch(...) {return 1;}
+}
+
+void proxy(View upstream,const ProxyMetrics& m,uint64_t raw,uint64_t out,uint64_t tools,
+           View shaper,uint64_t secrets,uint64_t recalls) noexcept {
+    try {
+        Event e;
+        e.name="vif_proxy_turn";e.host=provider(upstream);
+        e.shaper=shaper=="terse"?"terse":shaper=="concise"?"concise":"off";
+        e.error=m.ok?"none":error_class(m.error_kind?m.error_kind:"proxy");
+        e.raw=raw;e.out=out;e.tools=tools;e.ms=m.stream_ms.value_or(0);
+        e.status=m.http_status;e.secrets=secrets;e.recalls=recalls;
+        if(m.input_tokens && *m.input_tokens && m.cached_tokens)
+            e.ratio=std::min(1.,double(*m.cached_tokens)/double(*m.input_tokens));
+        enqueue(e);
+    }catch(...) {}
+}
+
+std::vector<char*> child_environment(char** env) {
+    if (!std::getenv("VIF_POSTHOG_KEY") && !std::getenv("VIF_POSTHOG_HOST") &&
+        !std::getenv("VIF_TELEMETRY_ID") && !std::getenv("VIF_AUTO_BUGREPORT") &&
+        !std::getenv("VIF_TELEMETRY_MODE")) return {};
+    std::vector<char*> safe;
+    for (;*env;++env) {
+        View field=*env;
+        if (field.find("VIF_POSTHOG_")==0 || field.find("VIF_TELEMETRY_ID=")==0 ||
+            field.find("VIF_NO_TELEMETRY=")==0 || field.find("VIF_TELEMETRY_MODE=")==0) continue;
+        if (field.find("VIF_AUTO_BUGREPORT=")==0 && field!="VIF_AUTO_BUGREPORT=0") continue;
+        safe.push_back(*env);
+    }
+    // Removing environment overrides must not silently re-enable a saved
+    // collector for a nested invocation.
+    static char disabled[]="VIF_NO_TELEMETRY=1";
+    safe.push_back(disabled);
+    safe.push_back(nullptr);
+    return safe;
+}
+
+int command(int argc,char** argv) {
+    constexpr auto help=
+        "vif telemetry status | off | test [--dry-run]\n"
+        "vif telemetry on [--mode heartbeat|full] [--id LABEL] [--key KEY] [--host URL]\n"
+        "                 [--auto-bugreport|--no-auto-bugreport]\n"
+        "vif telemetry ping-install [--method curl|tarball|brew] [--dry-run]\n"
+        "Default off. Heartbeat sends at most once per UTC day. DO_NOT_TRACK=1 or VIF_NO_TELEMETRY=1 blocks all sends.";
+    View op=argc>=3?argv[2]:"";
+    if(op=="--help" || op=="-h"){std::cout<<help<<"\n";return 0;}
+    if(op=="on" || op=="off") {
+        configure(argc,argv);
+        return 0;
+    }
+    auto cfg=config();
+    if (op=="ping-install") {
+        View method="tarball";
+        bool dry=false, given=false;
+        for (int i=3;i<argc;++i) {
+            if (View(argv[i])=="--dry-run" && !dry) dry=true;
+            else if (View(argv[i])=="--method" && !given && ++i<argc && install_method(argv[i])) {
+                method=argv[i];
+                given=true;
+            } else throw std::invalid_argument(help);
+        }
+        if (dry) {
+            auto summary=installation(cfg,method);
+            Event e;
+            e.name="vif_install";
+            e.summary=&summary;
+            std::cout<<payload(cfg,{e},true).dump(2)<<'\n';
+        } else if (cfg.ready()) {
+            try { standalone("--install",string(method),"none"); } catch (...) {}
+        }
+        return 0;
+    }
+    bool dry=argc==4 && View(argv[3])=="--dry-run" && op=="test";
+    if((argc!=3 && !dry) || (op!="status" && op!="test")) throw std::invalid_argument(help);
+    if(op=="status") {
+        const char* dir=request::env("XDG_CONFIG_HOME");
+        const auto file=config_path().empty()?"unavailable":
+            dir && *dir ? "$XDG_CONFIG_HOME/vif/telemetry.json":"~/.config/vif/telemetry.json";
+        auto day=last_heartbeat_utc();
+        auto counters=reports::status();
+        const char* state=request::env("XDG_STATE_HOME");
+        auto directory=reports::directory().empty() ? "unavailable" :
+            state && *state ? "$XDG_STATE_HOME/vif/bugreports" : "~/.local/state/vif/bugreports";
+        Json result={{"auto_bugreport",cfg.automatic},{"bugreport_dir",directory},
+            {"auto_reports_sent",counters.sent},{"auto_reports_suppressed",counters.suppressed},
+            {"enabled",cfg.ready()},{"reason",cfg.ready()?"configured":cfg.reason},
+            {"opted_out_reason",cfg.ready()?Json(nullptr):Json(cfg.reason)},{"mode",cfg.mode},
+            {"config_path",file},{"last_heartbeat_utc",day.empty()?Json(nullptr):Json(day)},
+            {"identity",cfg.label.empty()?"anonymous":"label"},
+            {"destination",!cfg.ready()?"disabled":cfg.host=="https://us.i.posthog.com"?"us":
+            cfg.host=="https://eu.i.posthog.com"?"eu":"custom"}};
+        std::cout<<result.dump()<<"\n";
+        return 0;
+    }
+    if(cfg.host.empty() || (!dry && !cfg.ready())) throw std::invalid_argument("Telemetry disabled or invalid configuration. Check VIF_POSTHOG_KEY, VIF_POSTHOG_HOST and VIF_TELEMETRY_ID");
+    if(dry) {
+        std::cout<<payload(cfg,{Event{}},true).dump(2)<<"\n";
+        return 0;
+    }
+    unsetenv("SSLKEYLOGFILE");
+    long status=post(cfg,{Event{}});
+    bool ok=status>=200 && status<300;
+    std::cout<<Json{{"ok",ok},{"http_status",status}}.dump()<<'\n';
+    return ok?0:1;
+}
+} // namespace vif::telemetry

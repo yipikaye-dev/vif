@@ -1,0 +1,4 @@
+#pragma once
+namespace vif::request {
+inline constexpr char shell_zsh[] = R"vif_zsh(@VIF_ZSH@)vif_zsh";
+}

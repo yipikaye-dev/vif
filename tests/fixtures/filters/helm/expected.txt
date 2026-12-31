@@ -1,0 +1,8 @@
+NAME NAMESPACE REVISION UPDATED STATUS CHART APP VERSION
+checkout shop 21 2026-03-04 11:26:41 +0000 UTC deployed checkout-2.8.1 2.8.1
+catalog-index shop 8 2026-03-04 10:14:44 +0000 UTC failed catalog-1.4.3 1.4.3
+events ingestion 150 2026-03-04 12:00:01 +0000 UTC pending-upgrade events-4.7.0 4.7.0
+api-gateway edge 72 2026-03-03 06:42:10 +0000 UTC deployed gateway-3.1.2 3.1.2
+search shop 15 2026-03-04 12:33:21 +0000 UTC pending-rollback search-1.9.0 1.9.0
+metrics observability 14 2026-02-28 19:20:58 +0000 UTC deployed metrics-0.8.0 0.8.0
+stream-processor ingestion 29 2026-03-01 10:03:22 +0000 UTC deployed stream-1.5.6 1.5.6

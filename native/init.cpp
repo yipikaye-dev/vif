@@ -1,0 +1,349 @@
+#include "init.hpp"
+#include "resident.hpp"
+#include "route.hpp"
+
+#include <cstdlib>
+#include <iostream>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
+
+namespace vif {
+namespace {
+using local::Descriptor;
+using std::string;
+using std::runtime_error;
+namespace fs = std::filesystem;
+
+string executable() {
+#ifdef __APPLE__
+    uint32_t size = 1024;
+    std::vector<char> path(size);
+    if (_NSGetExecutablePath(path.data(), &size)) {
+        path.resize(size);
+        if (_NSGetExecutablePath(path.data(), &size)) throw runtime_error("Cannot locate vif executable");
+    }
+    return fs::canonical(path.data()).string();
+#else
+    return fs::canonical("/proc/self/exe").string();
+#endif
+}
+
+// Detection only suggests a default. Keep all writes behind the same
+// descriptor-relative checks as non-interactive setup.
+string ask(const string& prompt) {
+    std::cout << prompt << ' ' << std::flush;
+    string answer;
+    if (!std::getline(std::cin, answer)) throw runtime_error("Setup cancelled. No files changed.");
+    for (auto& c : answer) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+    return answer;
+}
+
+bool confirm(const string& prompt) {
+    for (;;) {
+        auto answer = ask(prompt + " [y/N]");
+        if (answer == "y" || answer == "yes") return true;
+        if (answer.empty() || answer == "n" || answer == "no") return false;
+    }
+}
+
+void choose_setup(string& agent, string& scope, bool& hook, bool remove) {
+    if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO))
+        throw runtime_error("--interactive requires a terminal. Use --codex, --claude or --cursor for scripted setup.");
+    const auto home = std::getenv("HOME");
+    const string action = remove ? "Remove" : "Install";
+    std::cout << action << " vif instructions\n";
+    string preferred;
+    bool project_default = false;
+    auto exists = [](const fs::path& p) {
+        std::error_code ec;
+        auto s = fs::symlink_status(p, ec);
+        return fs::is_regular_file(s) || fs::is_directory(s);
+    };
+    const bool cursor_ok = scope != "global" && !hook;
+    for (const string name : {"codex", "claude", "cursor"}) {
+        if (!agent.empty() && agent != name) continue;
+        if (name == "cursor" && !cursor_ok) continue;
+        const auto dir = "." + name;
+        const bool project = exists(dir) || (name == "codex" && exists("AGENTS.md")) ||
+                             (name == "claude" && exists("CLAUDE.md"));
+        const bool global = home && home[0] == '/' && exists(fs::path(home) / dir);
+        if (!project && !global) continue;
+        std::cout << "Detected " << name << " (" << (project && global ? "project + home" :
+                                                     project ? "project" : "home") << ")\n";
+        if (preferred.empty() || (project && !project_default)) {
+            preferred = name;
+            project_default = project;
+        }
+    }
+    if (preferred.empty()) preferred = "codex";
+    while (agent.empty()) {
+        string choice = ask(string("Agent (codex/claude") + (cursor_ok ? "/cursor" : "") + ") [" + preferred + "]");
+        if (choice.empty()) choice = preferred;
+        if (choice == "codex" || choice == "claude" || (cursor_ok && choice == "cursor")) agent = choice;
+    }
+    if (agent == "cursor") return;
+    while (scope.empty()) {
+        auto choice = ask("Scope (project/global) [project]");
+        if (choice.empty() || choice == "project") scope = "project";
+        if (choice == "global") scope = choice;
+    }
+    if (!hook) hook = confirm(action + " the optional Bash PreToolUse hook for vif route?");
+}
+
+// Keep path traversal descriptor-relative, including newly created parents.
+// All relative names are constants. Never follow a link in a project.
+int directory(int root, const fs::path& path, bool create) {
+    int parent = dup(root);
+    if (parent < 0) throw runtime_error("Cannot open setup directory");
+    for (const auto& part : path) {
+        int fd = openat(parent, part.c_str(), O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+        if (fd < 0 && errno == ENOENT) {
+            if (!create) { close(parent); return -1; }
+            if (!mkdirat(parent, part.c_str(), 0700) || errno == EEXIST)
+                fd = openat(parent, part.c_str(), O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+        }
+        close(parent);
+        if (fd < 0) throw runtime_error("Cannot safely open directory " + path.string());
+        parent = fd;
+    }
+    return parent;
+}
+
+struct Edit {
+    fs::path path;
+    string before, after, preview;
+    mode_t mode = 0600;
+    bool exists = false;
+
+    Edit(int root, fs::path file) : path(std::move(file)) {
+        int dir = directory(root, path.parent_path(), false);
+        if (dir < 0) return;
+        Descriptor parent(dir);
+        int fd = openat(dir, path.filename().c_str(), O_RDONLY|O_CLOEXEC|O_NONBLOCK|O_NOFOLLOW);
+        if (fd == -1 && errno == ENOENT) return;
+        if (fd < 0) throw runtime_error("Cannot safely read " + path.string());
+        Descriptor source(fd);
+        struct stat st{};
+        if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 || st.st_size > 4*1024*1024)
+            throw runtime_error("Expected a single regular config file up to 4 MiB at " + path.string());
+        mode = st.st_mode & 0777;
+        exists = true;
+        before.resize(st.st_size);
+        for (size_t at = 0; at < before.size();) {
+            auto n = read(fd, before.data()+at, before.size()-at);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) throw runtime_error("Cannot read " + path.string());
+            at += n;
+        }
+        if (!local::text_file(before)) throw runtime_error("Expected UTF-8 text at " + path.string());
+        after = before;
+    }
+
+    void verify(int root) const {
+        Edit current(root, path);
+        if (before != current.before || exists != current.exists || mode != current.mode)
+            throw runtime_error(path.string() + " changed during setup. Try again.");
+    }
+
+    void write_to(int root) const {
+        Descriptor parent(directory(root, path.parent_path(), true));
+        int dir = parent.get();
+        auto file = path.filename().string();
+        verify(root);
+        if (after.empty()) {
+            if (unlinkat(dir, file.c_str(), 0)) throw runtime_error("Cannot remove " + path.string());
+            return;
+        }
+        // Stage beside the destination so each update is an atomic rename.
+        string tmp = ".vif-init-" + std::to_string(getpid());
+        Descriptor out(openat(dir,tmp.c_str(),O_CREAT|O_EXCL|O_NOFOLLOW|O_WRONLY|O_CLOEXEC,0600));
+        size_t at = 0;
+        while (at < after.size()) {
+            auto n = write(out.get(), after.data()+at, after.size()-at);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) break;
+            at += n;
+        }
+        if (at != after.size() || fchmod(out.get(),mode) || close(out.release()) ||
+            renameat(dir,tmp.c_str(),dir,file.c_str())) {
+            unlinkat(dir,tmp.c_str(),0);
+            throw runtime_error("Cannot write " + path.string());
+        }
+    }
+};
+
+void instructions(Edit& edit, bool cursor, bool remove) {
+    const string begin = "<!-- BEGIN vif -->", end = "<!-- END vif -->";
+    const auto& text = edit.before;
+    const string nl = text.find("\r\n") != string::npos ? "\r\n" : "\n";
+    const string front = "---\nalwaysApply: true\n---\n\n";
+    string block = begin + nl +
+        "Use vif pack \"goal\" for definitions, callers and tests, or vif search PATTERN FILE for matches." + nl +
+        "Use vif read FILE:START-END ... to batch files or ranges. For one read, use cat, head or sed." + nl +
+        "Run trusted checks with vif check -- PROGRAM ARG... for compact diagnostics." + nl +
+        "Use vif agg PATH --group-by FIELD for logs and vif web URL --query \"goal\" for docs." + nl + end;
+    const size_t start = text.find(begin), finish = text.find(end);
+    if (start == string::npos && finish == string::npos) {
+        if (remove) return;
+        // Mirror the original final newline so uninstall can restore it.
+        if (cursor && text.empty()) edit.after = front;
+        edit.after += (!text.empty() && text.back() != '\n') ? nl+block : block+nl;
+    } else {
+        auto line = [&](size_t at,const string& marker) {
+            if (at == string::npos || (at && text[at-1] != '\n') ||
+                text.find(marker,at+1) != string::npos) return false;
+            auto next = at+marker.size();
+            return next == text.size() || text[next] == '\n' || text.compare(next,2,"\r\n") == 0;
+        };
+        if (!line(start,begin) || !line(finish,end) || finish <= start)
+            throw runtime_error("Ambiguous vif markers in " + edit.path.string());
+        const auto last = finish+end.size();
+        if (!remove) edit.after.replace(start,last-start,block);
+        else {
+            auto from = start, to = last;
+            if (to != text.size()) to = text.find('\n',last)+1;
+            else if (start) from -= (start >= 2 && text[start-2]=='\r') ? 2 : 1;
+            edit.after.erase(from,to-from);
+            if (cursor && edit.after == front) edit.after.clear();
+        }
+    }
+    if (remove) edit.preview = "Remove the block from " + begin + " through " + end + "\n";
+    else if (start == string::npos) edit.preview = "Append\n" + edit.after.substr(text.size());
+    else edit.preview = "Replace the marked block with\n" + block + nl;
+}
+
+void hooks(Edit& edit, const string& agent, bool remove, const char* launcher) {
+    Json data = Json::object();
+    if (!edit.before.empty()) {
+        // Reject duplicate keys rather than silently discarding user settings.
+        std::vector<std::set<string>> keys;
+        data = Json::parse(edit.before,[&](int depth, Json::parse_event_t event, Json& item) {
+            using Event = Json::parse_event_t;
+            if (depth > 128) throw runtime_error("Config too deeply nested");
+            if (event == Event::object_start) keys.emplace_back();
+            if (event == Event::object_end) keys.pop_back();
+            if (event == Event::key && !keys.back().insert(item.get<string>()).second)
+                throw runtime_error("Duplicate JSON key in " + edit.path.string());
+            return true;
+        },false);
+    }
+    if (!data.is_object() || (data.contains("hooks") && (!data["hooks"].is_object() ||
+        (data["hooks"].contains("PreToolUse") && !data["hooks"]["PreToolUse"].is_array()))))
+        throw runtime_error("Invalid hooks configuration in " + edit.path.string());
+    auto engine=fs::path(executable());
+    // The C launcher supplies its resolved path as argv[0]. Only accept
+    // a sibling of the engine, never a project-relative hook program.
+    fs::path source(launcher);
+    if (source.is_absolute() && source.parent_path()==engine.parent_path() && fs::is_regular_file(source))
+        engine=source;
+    const string command = route_hook_command(engine.string(),agent);
+    const string suffix = " route --format " + agent;
+    const string tag = "Routing Bash with vif";
+    const Json entry = {{"type","command"},{"command",command},{"statusMessage",tag}};
+    auto& groups = data["hooks"]["PreToolUse"];
+    if (groups.is_null()) groups = Json::array();
+    bool changed = false, found = false;
+    for (auto group = groups.begin(); group != groups.end();) {
+        if (!group->is_object() || !group->contains("hooks") || !(*group)["hooks"].is_array())
+            throw runtime_error("Invalid PreToolUse entry in " + edit.path.string());
+        if (!group->contains("matcher") || (*group)["matcher"] != "^Bash$") { ++group; continue; }
+        auto& list = (*group)["hooks"];
+        bool erased = false;
+        for (auto it = list.begin(); it != list.end();) {
+            if (!it->contains("type") || (*it)["type"] != "command" ||
+                !it->contains("command") || !(*it)["command"].is_string()) { ++it; continue; }
+            auto& cmd = (*it)["command"].get_ref<string&>();
+            const bool managed = it->contains("statusMessage") && (*it)["statusMessage"] == tag &&
+                cmd.size() > suffix.size() && cmd.compare(cmd.size()-suffix.size(),suffix.size(),suffix) == 0;
+            if (managed && remove) { it = list.erase(it); erased = changed = true; continue; }
+            if (managed && cmd != command) { cmd = command; changed = true; }
+            if (cmd == command) found = true;
+            ++it;
+        }
+        if (erased && list.empty() && group->size() == 2) group = groups.erase(group);
+        else ++group;
+    }
+    if (!remove && !found) {
+        groups.push_back({{"matcher","^Bash$"},{"hooks",Json::array({entry})}});
+        changed = true;
+    }
+    if (!changed) return;
+    if (groups.empty()) data["hooks"].erase("PreToolUse");
+    if (data["hooks"].empty()) data.erase("hooks");
+    edit.after = data.empty() ? "" : data.dump(2)+"\n";
+    edit.preview = remove ? "Remove the managed ^Bash$ PreToolUse hook (" + tag + ")\n" :
+        "Merge into hooks.PreToolUse\n" + Json{{"matcher","^Bash$"},{"hooks",Json::array({entry})}}.dump(2) + "\n";
+}
+} // namespace
+
+int init_cli(int argc, char** argv) {
+    string agent, scope;
+    bool dry = false, remove = false, hook = false, interactive = false;
+    for (int i = 2; i < argc; ++i) {
+        const string arg = argv[i];
+        if (arg == "--help" || arg == "-h") {
+            std::cout << "vif init [--interactive] [--codex|--claude|--cursor] [--global|--project] [--with-hook] [--dry-run] [--uninstall]\n"
+                         "Defaults to this directory and Codex. Cursor supports project instructions only.\n"
+                         "Use --interactive in a terminal to choose an agent, review edits and confirm.\n"
+                         "Use --with-hook to also install or remove the optional Bash PreToolUse hook.\n";
+            return 0;
+        }
+        if (agent.empty() && (arg == "--codex" || arg == "--claude" || arg == "--cursor")) agent = arg.substr(2);
+        else if (scope.empty() && (arg == "--project" || arg == "--global")) scope = arg.substr(2);
+        else if (arg == "--with-hook") hook = true;
+        else if (arg == "--interactive") interactive = true;
+        else if (arg == "--dry-run") dry = true;
+        else if (arg == "--uninstall") remove = true;
+        else throw runtime_error("Unexpected or conflicting init option " + arg);
+    }
+    if (interactive) choose_setup(agent, scope, hook, remove);
+    if (agent.empty()) agent = "codex";
+    const bool global = scope == "global", cursor = agent == "cursor", claude = agent == "claude";
+    if (cursor && (global || hook)) throw runtime_error("Cursor supports project instructions only");
+    const char* home = std::getenv("HOME");
+    if (global && (!home || home[0] != '/')) throw runtime_error("Expected an absolute HOME for --global");
+    fs::path root = global ? fs::path(home) : fs::current_path();
+    Descriptor dir(open(root.c_str(),O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC));
+    const fs::path config = claude ? ".claude" : ".codex";
+    std::vector<Edit> edits;
+    edits.emplace_back(dir.get(),cursor ? fs::path(".cursor/rules/vif.mdc") :
+        (global ? config : fs::path{}) / (claude ? "CLAUDE.md" : "AGENTS.md"));
+    instructions(edits.back(),cursor,remove);
+    if (hook) {
+        edits.emplace_back(dir.get(),config / (claude ? (global ? "settings.json" : "settings.local.json") : "hooks.json"));
+        hooks(edits.back(),agent,remove,argv[0]);
+    }
+    auto target = [&](const Edit& e) {
+        string path = (root/e.path).string();
+        if (interactive) return Json(path).dump(-1, ' ', false, Json::error_handler_t::replace);
+        return path;
+    };
+    auto action = [](const Edit& e) { return e.after.empty() ? "remove" : e.exists ? "update" : "create"; };
+    bool changed = false;
+    for (const auto& edit : edits) {
+        if (edit.before == edit.after) { std::cout << "Unchanged " << target(edit) << '\n'; continue; }
+        changed = true;
+        if (dry || interactive) {
+            auto& preview = edit.before.empty() ? edit.after : edit.preview;
+            std::cout << "Would " << action(edit) << ' ' << target(edit) << '\n' << preview;
+            if (!preview.empty() && preview.back() != '\n') std::cout << '\n';
+        }
+    }
+    if (dry || !changed) return 0;
+    if (interactive) {
+        if (!confirm("Apply these changes?")) {
+            std::cout << "No files changed.\n";
+            return 0;
+        }
+        // A user may have edited either file while reviewing the preview.
+        for (const auto& edit : edits) edit.verify(dir.get());
+    }
+    for (const auto& edit : edits) {
+        if (edit.before == edit.after) continue;
+        edit.write_to(dir.get());
+        std::cout << "Applied " << action(edit) << ' ' << target(edit) << '\n';
+    }
+    return 0;
+}
+} // namespace vif

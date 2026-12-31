@@ -1,0 +1,9 @@
+name = "helm"
+match = ["helm", "list"]
+read_only = true
+on_error = "passthrough"
+
+# Preserve troubled releases first if the table exceeds the byte budget.
+keep_head = 1
+keep = ['\s(?:failed|pending-\S+|uninstalling|unknown)\s']
+replace = [{ pattern = '[ \t]{2,}', with = ' ' }]

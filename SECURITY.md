@@ -1,0 +1,62 @@
+# Security and privacy
+
+## Where data goes
+
+Remote telemetry is off by default. Local queries use a private Unix socket with same-user peer checks, or run directly with `VIF_NO_DAEMON=1`. Keep the launcher and engine together. Check both with `vif doctor`. Compare the archive SHA-256 with a digest from a trusted source before installation.
+
+The default MCP server uses stdio and exposes read-only tools. Point `--root` at the smallest relevant project. File access controls do not sandbox a command. Use `vif check`, `vif run`, hooks and MCP `--allow-exec` only with trusted commands and projects.
+
+`vif web` contacts the URLs you request. The optional proxy listens on loopback and forwards requests, including credentials, to its configured upstream. Verify that provider before connecting a client. Loopback is accessible to other local processes. Do not expose the listener or the optional dashboard through a tunnel or public interface.
+
+## Software updates
+
+[Automatic updates](docs/queries.md#automatic-updates) are off by default. Enabling them allows `vifd` to contact the configured release server and install verified binaries in the background. Check the effective setting and feed offline with `vif update --status`. Use `vif update --auto off` to disable the saved setting. Set `VIF_NO_AUTO_UPDATE=1` to block background updates even if the environment enables them.
+
+Manual and background updates trust the same release server. The manifest and archive must share an HTTPS origin. HTTP on `127.0.0.1` or `localhost` is reserved for local testing. Redirects are rejected. The manifest supplies the SHA-256, so control of the manifest server grants control of the binaries, including during `--dry-run`. Use `vif update --check` for metadata only. macOS signature checks accept local ad hoc signatures and do not establish a publisher identity. Use your package manager for installations it owns.
+
+Managed proxies trust the owner of their installation directory. Keep it and both binaries private from other writers. When idle, the service can load a compatible replacement from that directory and inherit the same loopback listener. Legacy restart requests are limited to matching per-user service definitions and verified service manager jobs. Reserve `VIF_MANAGED_PROXY` for service definitions.
+
+## Diagnostics and optional reporting
+
+`vif bugreport` builds a local JSON summary from typed diagnostic fields and the current usage log. It excludes free-form messages, paths, command arguments, repositories, prompts, source, tool output and blob contents. Review timestamps, versions, counts and usage totals before sharing it. Vif never uploads this report.
+
+Only set `VIF_POSTHOG_KEY` with the user’s consent and a trusted project capture key. Check the destination before exporting it. The default is `https://us.i.posthog.com`. A custom `VIF_POSTHOG_HOST` must be an HTTPS origin, except for loopback tests. The sender ignores HTTP proxy environment variables and rejects redirects. As with any network request, the collector can see the connection IP. Events request disabled GeoIP lookup and person profiles.
+
+Event properties are limited to fixed categories, numeric measurements, OS, architecture, version and a persistent pseudonymous ID. Choose a neutral `VIF_TELEMETRY_ID` or let Vif generate a random UUID in `~/.cache/vif/telemetry-id` (0600). The ID links events across runs. The capture key authenticates the batch and is excluded from event properties and previews. Keep it out of repository files and shell history.
+
+`vif telemetry on` saves the project key and settings in a private 0600 file under `$XDG_CONFIG_HOME/vif` or `~/.config/vif`. Heartbeat mode schedules one aggregate event per active UTC day and allows an explicit installer ping. Full mode adds individual CLI, proxy and error events. Neither mode sends prompts, code, command arguments, file paths, hostnames or system account names.
+
+Use `vif telemetry off` to disable the saved setting. The key remains in the file. An explicit `VIF_POSTHOG_KEY` takes precedence. Set `DO_NOT_TRACK=1` or `VIF_NO_TELEMETRY=1` for a hard stop on all remote reporting and relaunch any proxy or agent with the updated environment. Requests already in flight may finish. The collector controls retention of received data. See [setup and scope](docs/queries.md#diagnostics-and-opt-in-telemetry).
+
+### Automatic failure reports
+
+Set `VIF_AUTO_BUGREPORT=1` only with consent. The default is off. Vif keeps up to ten local JSON snapshots under `$XDG_STATE_HOME/vif/bugreports` or `~/.local/state/vif/bugreports`. The directory is private (0700), and snapshots and the hidden rate-limit ledger use 0600. Vif rejects symlinked storage and unsafe permissions. Existing snapshots remain after opt-out. Treat them as private because times and usage counts may reveal work patterns.
+
+When remote reporting is also enabled, Vif sends a small `vif_bugreport_auto` event with the existing pseudonymous ID, fixed categories and aggregate counters. The full report, command arguments, paths, stack traces, request bodies, error messages and blob contents stay out of that event. Reports are best effort, with no retry queue on disk. Preview the payload with `vif bugreport --test-auto --dry-run`. See [triggers, limits and opt-out](docs/queries.md#automatic-failure-reports).
+
+## Tool output and retention
+
+The proxy holds recent request prefixes in memory. By default, it stores pruned originals in plaintext under `~/.cache/vif/proxy`. The upstream summary includes an absolute retrieval path. An explicit `--blob-dir` also persists decisions. Use a dedicated directory owned by you with mode `0700`. Keep blob and usage files at `0600`.
+
+- Verified originals and saved decisions expire after **24 hours** based on modification time. Reuse can renew timestamps. Cleanup runs at startup and periodically while the proxy is running. The default 64 MiB limit can evict files sooner.
+- Set `--blob-ttl-hours N` or `VIF_BLOB_TTL_HOURS=N` to change expiry. Zero disables timed cleanup. Deletion does not erase backups or guarantee secure erasure.
+- For memory-only pruning, start a new proxy with `--no-blobs` or `VIF_NO_BLOBS=1`. This omits retrieval links and leaves existing storage untouched. It does not prevent transmission to the provider.
+- By default a follow-up can send up to 1.5 KiB of previously omitted text to the provider. Recall checks the session, credentials, route and exact prior history. Treat excerpts as untrusted data even though they appear in the latest user message. Use `--no-recall` or `VIF_NO_RECALL=1` to keep local retrieval without automatic excerpts. Memory-only mode also disables recall.
+
+## Credential masking
+
+By default the proxy checks for credential echoes before writing blobs. It can still forward credentials to the provider. Enable `vif proxy --mask-secrets` or `VIF_MASK_SECRETS=1` to replace recognized credentials in decoded JSON strings before pruning, new blob storage, recall and upstream forwarding. Authentication headers travel separately and remain intact. Malformed or ambiguous requests that cannot be scanned are rejected in this mode.
+
+Vif recognizes common provider tokens, bearer strings, PEM private keys, database passwords and explicit secret assignments. It uses stable placeholders within a conversation prefix and logs only counts by category for newly scanned text. The in-memory prefix cache can still contain the original request. Existing blobs and logs are unaffected. Use a fresh private blob directory or `--no-blobs` to avoid retaining earlier material.
+
+Try `vif shield test FILE` offline. The masked text goes to stdout and category totals to stderr. Review it locally. Unrecognized values, credentials split across fields and encoded data can pass through. Masking can change code or quoted examples. It does not inspect provider responses or local agent history.
+
+## Local reports
+
+`vif discover` reads local session and usage records without executing recorded commands. Its estimates are indicators of potential waste. Session files can contain private output even with masking enabled.
+
+`VIF_LOG` and `--log` opt into local usage metadata. The separate evaluation monitor can store prompt previews and command summaries, and replay can send prompts to a model provider. Review [the monitor instructions](eval/README.md) before enabling it. Treat logs, web caches and session histories as private.
+
+## Report a vulnerability
+
+Send security reports privately to <gtn@yipikaye.dev>. Please keep sensitive details out of public issues. Include the affected version, `vif --build-id`, OS and a minimal reproduction with synthetic data. Omit API keys, real prompts, blobs and private paths. Please coordinate a fix before disclosing exploit details publicly.

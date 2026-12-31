@@ -1,0 +1,8 @@
+# Keep the language breakdown focused on the shipped native executable.
+# The evaluation harness, local dashboard and tests are first-party tooling.
+eval/** linguist-detectable=false
+tests/** linguist-detectable=false
+eval/benchmarks/*.json linguist-documentation
+examples/** linguist-documentation
+packaging/revision export-subst
+docs/** linguist-documentation

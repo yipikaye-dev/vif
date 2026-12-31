@@ -1,0 +1,254 @@
+import assert from 'node:assert/strict'
+import { parseArgs } from 'node:util'
+import { createHash } from 'node:crypto'
+import { join, resolve, dirname, delimiter } from 'node:path'
+import { tmpdir, arch, platform } from 'node:os'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { once } from 'node:events'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { createInterface } from 'node:readline'
+import { checkArgv, fixtureServer, setup, tasks, taskNames } from './fixtures.mjs'
+import { runAgent, curlPages, serverArgs } from './agent.mjs'
+import { totals } from './report.mjs'
+
+const { values: flags } = parseArgs({
+  options: {
+    smoke: { type: 'boolean' }, run: { type: 'boolean' },
+    binary: { type: 'string' }, task: { type: 'string' },
+    suite: { type: 'string', default: 'core' },
+    mode: { type: 'string', default: 'cold' },
+    model: { type: 'string', default: 'gpt-6-astra' },
+    rounds: { type: 'string', default: '1' },
+    timeout: { type: 'string', default: '120' },
+    out: { type: 'string' }
+  }
+})
+
+const rounds = Number(flags.rounds), timeout = Number(flags.timeout)
+assert(flags.run !== flags.smoke, 'Choose --smoke or --run')
+assert(Number.isInteger(rounds) && rounds > 0 && rounds <= 100, '--rounds must be 1..100')
+assert(Number.isInteger(timeout) && timeout >= 5 && timeout <= 600, '--timeout must be 5..600 seconds')
+const names = taskNames(flags.suite)
+assert(['cold','warm','both'].includes(flags.mode), 'Expected --mode cold, warm or both')
+const modes = flags.mode === 'both' ? ['cold','warm'] : [flags.mode]
+assert(flags.task == null || names.includes(flags.task), '--task must be one of ' + names.join(', '))
+const binary = realpathSync(flags.binary ?? ['build/vif', '.build/vif', './vif'].find(existsSync) ?? './vif')
+const version = exe => execFileSync(exe, ['--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+const sha = file => createHash('sha256').update(readFileSync(file)).digest('hex')
+
+async function smoke(work, name, base, task) {
+  const locate = { op: 'locate', query: task.question, paths: ['src', 'tests'] }
+  const queries = {
+    code: [{ op: 'read', ranges: Object.keys(task.files).filter(path => path.startsWith('src/') || path.startsWith('tests/'))
+      .map(path => ({ path, start: 1, end: 20 })) },
+      { op: 'trace', pattern: '/v3/exports/:id', paths: ['src', 'tests'] }, locate],
+    logs: [
+      { op: 'aggregate', paths: Object.keys(task.files), mode: 'rank', top_k: 3,
+        pattern: 'region=eu status=5[0-9]{2} path=([^ ]+)', group: 1 },
+      { op: 'aggregate', paths: Object.keys(task.files), group_by: 'path', top_k: 3,
+        where: { region: 'eu', status: [500, 599] } }
+    ],
+    web: [
+      { urls: [base + '/guide.html'], format: 'markdown', selector: '#retry' },
+      { urls: [base + '/releases.json'], format: 'json', path: '$.releases.stable' }
+    ],
+    repo: [{ op: 'batch', context_lines: 1, queries: [
+      { op: 'files', globs: ['**/payouts*.ts'] },
+      { op: 'search', paths: ['src', 'tests'], pattern: 'payouts|retryPayouts|E_PAYOUTS_LOCKED' }
+    ] }, { op: 'trace', paths: ['src', 'tests'], pattern: '/v1/payouts/replay' }, locate],
+    incidents: [
+      { op: 'aggregate', paths: Object.keys(task.files), mode: 'rank', top_k: 5,
+        pattern: 'env=prod region=us event=failed group=([^ ]+)', group: 1 },
+      { op: 'aggregate', paths: Object.keys(task.files), group_by: 'group', top_k: 5,
+        where: { env: 'prod', region: 'us', event: 'failed' } }
+    ],
+    http: [{ requests: [
+      { url: base + '/index.html', format: 'markdown' },
+      { url: base + '/versions.json', format: 'json', path: '$.stable.version' }
+    ], follow_links: { selector: 'main a', pattern: '[.]html$', max_pages: 6 } }],
+    manual: [
+      { urls: [base + '/manual.html'], format: 'markdown', filter: 'settlement|backoff' },
+      { urls: [base + '/manual.html'], format: 'markdown' },
+      { urls: [base + '/manual.html'], query: 'EU settlement replays EU deadline', max_bytes: 3000 }
+    ],
+    check: [{ argv: checkArgv, timeout_ms: 10000 }]
+  }[name]
+  const env = { PATH: [dirname(process.execPath), '/usr/bin', '/bin'].join(delimiter), VIF_FIXTURE_PORT: task.fixturePort ?? '0' }
+  if (name === 'check') {
+    const baseline = spawnSync(checkArgv[0], checkArgv.slice(1), { cwd: work, env, timeout: 10000, encoding: 'utf8' })
+    assert.equal(baseline.status, 1)
+    const output = baseline.stdout + baseline.stderr
+    assert(output.includes('ERR_ASSERTION') && output.includes(task.expected.test))
+  }
+  const child = spawn(binary, serverArgs(work, name === 'check'), { cwd: work, env, timeout: 20000 })
+  const exited = once(child, 'exit')
+  const send = (method, params, id) => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method, params, id }) + '\n')
+  send('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'eval', version: '1' } }, 1)
+  send('notifications/initialized', {})
+  queries.forEach((args, i) => send('tools/call', { name: task.tool, arguments: args }, i + 2))
+  child.stdin.end()
+  const results = [], bytes = [], clipped = []
+  for await (const line of createInterface({ input: child.stdout })) {
+    const msg = JSON.parse(line)
+    assert(!msg.error && !msg.result.isError, 'MCP request failed for ' + name)
+    if (msg.id > 1) {
+      const text = msg.result.content[0].text
+      const body = JSON.parse(text)
+      results.push(name === 'check' ? body : body.results)
+      bytes.push(Buffer.byteLength(text))
+      clipped.push(body.truncated)
+    }
+  }
+  assert.equal((await exited)[0], 0)
+  assert.equal(results.length, queries.length)
+  const [items] = results
+  if (name === 'code' || name === 'repo') {
+    const trace = results[1].map(row => row.text).join('\n')
+    for (const value of Object.values(task.expected)) assert(trace.includes(String(value)))
+    const located = results[2].map(row => row.text).join('\n')
+    for (const value of Object.values(task.expected)) assert(located.includes(String(value)))
+    assert(results[2].some(row => row.path === 'src/routes.ts'))
+    assert(results[2].some(row => row.path.startsWith('tests/')))
+    console.log('Locate returned', results[2].length, 'ranges in', bytes[2], 'bytes.')
+    console.log('Trace returned all expected fields in', bytes[1], 'bytes.')
+  }
+  if (name === 'check') {
+    assert.equal(items.exit_code, 1)
+    assert.equal(items.timed_out, false)
+    assert(items.failures.length > 0)
+    assert(JSON.stringify(items).includes(task.expected.test))
+    assert(items.frames.some(frame => frame.path.endsWith(checkArgv[2])))
+    assert(items.related.some(frame => frame.path === task.expected.path && frame.text.includes(task.expected.function)))
+  } else if (name === 'code') {
+    assert.equal(items.length, queries[0].ranges.length)
+    for (const { path, text } of items) assert.equal(text.trim(), task.files[path].trim())
+    assert(results[1].some(row => row.path === 'src/routes.ts'))
+  } else if (name === 'http') {
+    assert.equal(items.length, 8)
+    assert(items.every(item => item.status === 200 && !item.error))
+    const evidence = items.map(item => item.data).join('\n')
+    for (const value of Object.values(task.expected)) assert(evidence.includes(String(value)))
+  } else if (name === 'repo') {
+    assert(items[0].results.some(row => row.path === 'src/workers/payouts.ts'))
+    assert(items[1].results.some(row => row.before?.length))
+    const evidence = items[1].results.map(row => row.text).join('\n')
+    for (const value of Object.values(task.expected)) assert(evidence.includes(String(value)))
+    assert.equal(clipped[0], false)
+    console.log('One repository batch returned', bytes[0], 'bytes.')
+  } else if (name === 'logs' || name === 'incidents') {
+    for (const rows of results) assert.deepEqual(rows.map(x => [x.value, x.count]), task.expected.top)
+    console.log('Regex and field ranking returned', bytes[0], 'and', bytes[1], 'bytes.')
+  } else if (name === 'manual') {
+    for (const value of Object.values(task.expected)) assert(items[0].data.includes(String(value)))
+    assert(items[0].data.includes('Production'))
+    assert.deepEqual(clipped.slice(0, 2), [false, true])
+    assert(bytes[0] < 2048 && bytes[2] <= 3000)
+    const ranked = results[2][0]
+    assert(ranked.data.includes('Production'))
+    for (const value of Object.values(task.expected)) assert(ranked.data.includes(String(value)))
+    assert(ranked.omitted_headings?.length)
+    console.log('Ranked manual returned', bytes[2], 'bytes and', ranked.omitted_headings.length, 'omitted headings.')
+    const hits = Object.values(task.expected).filter(v => results[1][0].data.includes(String(v))).length
+    console.log('Unfiltered manual returned', bytes[1], 'bytes and', hits, 'of the expected values.')
+    console.log('Filtered manual returned', bytes[0], 'bytes and all', Object.keys(task.expected).length, 'expected values.')
+  } else {
+    assert(items[0].data.includes(task.expected.header) && items[0].data.includes(String(task.expected.maxSeconds)))
+    assert.deepEqual(results[1][0].data, { version: task.expected.version, pageLimit: task.expected.pageLimit })
+  }
+  console.log(name + ' verified via MCP. Offline check only.')
+}
+
+async function main() {
+  let codex, auth, report, out
+  if (flags.run) {
+    codex = realpathSync(execFileSync('which', ['codex'], { encoding: 'utf8' }).trim())
+    auth = join(process.env.CODEX_HOME || join(process.env.HOME, '.codex'), 'auth.json')
+    assert(existsSync(auth), 'Run codex login with file-backed authentication before --run')
+    out = resolve(flags.out || 'eval/runs/' + Date.now() + '.json')
+    mkdirSync(dirname(out), { recursive: true })
+    report = {
+      suite: 'vif-agent-v1', taskSuite: flags.suite, mode: flags.mode, model: flags.model, effort: 'low',
+      rounds, task: flags.task ?? 'all',
+      started: new Date().toISOString(), platform: platform() + '-' + arch(),
+      codex: version(codex), vif: version(binary), binary_sha256: sha(binary),
+      complete: false, runs: []
+    }
+    writeFileSync(out, JSON.stringify(report, null, 2) + '\n', { flag: 'wx' })
+  } else {
+    console.log('No model calls. Smoke results are not agent evaluations.')
+  }
+
+  const server = await fixtureServer()
+  try {
+    const jobs = Object.entries(tasks(server.base, flags.suite))
+      .filter(([name]) => !flags.task || flags.task === name).map(([name, task]) => ({ name, task }))
+    async function session(mode, round, arm, batch) {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), 'vif-eval-')))
+      const work = join(root, 'work')
+      try {
+        mkdirSync(work)
+        mkdirSync(join(root, 'config'))
+        function prepare({ task }) {
+          for (const entry of readdirSync(work)) rmSync(join(work, entry), { recursive: true, force: true })
+          server.select(task)
+          return setup(work, task)
+        }
+        if (!flags.run) {
+          const [{ name, task }] = batch
+          prepare(batch[0])
+          if (task.pages) {
+            const data = await curlPages(task, Object.keys(task.pages).map(path => server.base + '/' + path))
+            assert.equal(server.coverage().fetched, 8)
+            for (const value of Object.values(task.expected)) assert(data.includes(String(value)))
+            server.select(task)
+          }
+          await smoke(work, name, server.base, task)
+          if (task.pages) assert.equal(server.coverage().fetched, 8)
+          return
+        }
+        function record({ name, task }, position, sample) {
+          const row = { round, mode, position: position + 1, task: name, arm, ...sample }
+          if (task.pages) {
+            row.http = server.coverage()
+            row.pass &&= row.http.fetched === row.http.required
+          }
+          report.runs.push(row)
+          report.totals = totals(report.runs)
+          report.complete = report.runs.length === jobs.length * rounds * 2 * modes.length
+          writeFileSync(out, JSON.stringify(report, null, 2) + '\n')
+          console.log(JSON.stringify(row))
+          if (!row.llm_turns) throw new Error('No usage. Verify Codex login, model access, sandbox and network. Partial run saved.')
+        }
+        await runAgent({ root, work, model: flags.model, arm, auth, binary, codex, jobs: batch, timeout, prepare, record })
+      } finally {
+        rmSync(root, { recursive: true, force: true })
+      }
+    }
+    if (!flags.run) {
+      for (const job of jobs) await session('cold', 1, 'smoke', [job])
+      return
+    }
+    if (modes.includes('warm')) assert(jobs.length > 1, 'Warm sessions need at least two tasks')
+    for (let i = 0; i < rounds; i++) {
+      for (const mode of i % 2 ? [...modes].reverse() : modes) {
+        // Place the new check after the original seven, preserving their warm
+        // conversation positions in both forward and reverse rounds.
+        const prior = jobs.filter(job => job.name !== 'check')
+        const ordered = [...(i % 2 ? prior.reverse() : prior), ...jobs.filter(job => job.name === 'check')]
+        const batches = mode === 'cold' ? jobs.map(job => [job]) : [ordered]
+        for (const [j, batch] of batches.entries()) {
+          const arms = (i + j) % 2 ? ['vif', 'baseline'] : ['baseline', 'vif']
+          for (const arm of arms) await session(mode, i + 1, arm, batch)
+        }
+      }
+    }
+    if (flags.run) {
+      console.table(report.totals)
+      console.log('Report saved:', out)
+    }
+  } finally {
+    server.close()
+  }
+}
+
+await main()

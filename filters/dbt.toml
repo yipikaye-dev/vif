@@ -1,0 +1,14 @@
+name = "dbt"
+match = ["dbt", "test"]
+on_error = "filter"
+
+# Remove successful per-test progress. Keep the model path and failing row count.
+strip = [
+  '^(?:\d\d:\d\d:\d\d +)?\d+ of \d+ (?:START test |PASS )',
+  '^(?:\d\d:\d\d:\d\d)? *$',
+]
+keep = [
+  '(?i)\b(?:fail(?:ed|ures?)?|warn(?:ings?)?|errors?|skip(?:ped)?)\b',
+  'compiled code at |Got \d+ results?|Done\. PASS=',
+]
+replace = [{ pattern = '^\d\d:\d\d:\d\d  ', with = '' }]

@@ -1,0 +1,14 @@
+name = "bazel"
+match = ["bazel", "test"]
+on_error = "filter"
+
+# Drop progress and passing targets, keeping failure labels and test.log paths.
+strip = [
+  '^(?:Loading:|Analyzing:|\[\d[\d,]* / [\d,]+\] )',
+  '^//\S+ +(?:\(cached\) +)?PASSED\b',
+  '^INFO: (?:Found |Analyzed |\d+ processes:)',
+]
+keep = [
+  '(?i)\b(?:warn(?:ings?)?|errors?|fail(?:ed|ures?)?|timeout|flaky|test\.log)\b',
+  '^(?:Executed |INFO: (?:Build completed|Elapsed time:))',
+]

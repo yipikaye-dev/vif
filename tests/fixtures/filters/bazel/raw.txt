@@ -1,0 +1,23 @@
+Loading: 0 packages loaded
+Loading: 4 packages loaded
+Analyzing: 6 targets (4 packages loaded, 0 targets configured)
+Analyzing: 6 targets (178 packages loaded, 2130 targets configured)
+INFO: Analyzed 6 targets (178 packages loaded, 2511 targets configured).
+INFO: Found 6 test targets...
+[1 / 153] [Prepa] Writing file src/queue/delivery_test-2.params
+[11 / 153] Compiling src/queue/worker.cc; 1s darwin-sandbox
+[71 / 153] Linking src/queue/delivery_test; 1s darwin-sandbox
+[143 / 153] Testing //src/queue:delivery_test; 2s darwin-sandbox
+[147 / 153] Testing //src/queue:delivery_test; WARNING: test size too small
+FAIL: //src/queue:delivery_test (see bazel-testlogs/src/queue/delivery_test/test.log)
+INFO: Elapsed time: 6.042s, Critical Path: 5.47s
+INFO: 153 processes: 72 internal, 81 darwin-sandbox.
+INFO: Build completed, 1 test FAILED, 153 total actions
+//src/api:routes_test                                           (cached) PASSED in 0.2s
+//src/queue:format_test                                         (cached) PASSED in 0.1s
+//src/queue:reader_test                                                  PASSED in 0.2s
+//src/queue:retry_test                                                   PASSED in 0.1s
+//src/queue:writer_test                                                  PASSED in 0.3s
+//src/queue:delivery_test                                                FAILED in 3.7s
+  bazel-testlogs/src/queue/delivery_test/test.log
+Executed 4 out of 6 tests: 5 tests pass and 1 fails locally.

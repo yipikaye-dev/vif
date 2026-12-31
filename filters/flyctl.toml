@@ -1,0 +1,9 @@
+name = "flyctl"
+match = ["flyctl", "logs", "--no-tail"]
+read_only = true
+on_error = "passthrough"
+
+# Suppress successful health probes only. Preserve timestamps on incident lines.
+strip = ['\[info\].*\bGET /(?:healthz?|readyz?|livez?) (?:HTTP/[\d.]+")? *2\d\d\b']
+keep = ['(?i)\b(?:warn(?:ings?)?|errors?|fail(?:ed|ures?)?|timeout|unhealthy|[45]\d\d)\b']
+dedup = true

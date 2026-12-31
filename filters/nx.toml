@@ -1,0 +1,15 @@
+name = "nx"
+match = ["nx", "test"]
+on_error = "filter"
+
+# Jest successes roll up in the final totals. Preserve assertion traces verbatim.
+strip = [
+  '^\s*PASS\s+',
+  '^\s*(?:✓|✔)\s+',
+  '^\s*$',
+]
+keep = [
+  '(?i)\b(?:warn(?:ings?)?|errors?|fail(?:ed|ures?)?|skipped)\b',
+  '^\s*(?:Test Suites|Tests|Snapshots|Time|Expected|Received):',
+  '^\s*(?:✕|●|at .*:\d+:\d+)',
+]
