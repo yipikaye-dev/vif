@@ -9,7 +9,7 @@ import {join} from 'node:path'
 import {test} from 'node:test'
 import {promisify} from 'node:util'
 import {gzipSync} from 'node:zlib'
-import {binary,server} from './mcp.mjs'
+import {binary, cliTimeout, server} from './mcp.mjs'
 
 const run=promisify(execFile)
 const accept='text/markdown, text/html;q=0.9, application/json;q=0.8, */*;q=0.5'
@@ -60,7 +60,7 @@ test('local-only web requests use the release identity and an isolated default c
   const env={...process.env,HOME:root,VIF_FIXTURE_PORT:undefined,VIF_FIXTURE_CA:undefined,
     VIF_ALLOW_LOCALHOST:'1',VIF_WEB_CACHE:'1',VIF_LOG:undefined}
   async function web(url,overrides={}) {
-    const {stdout}=await run(binary,['web',url,'--json'],{env:{...env,...overrides},timeout:10000})
+    const {stdout}=await run(binary,['web',url,'--json'],{env:{...env,...overrides},timeout:cliTimeout(10000)})
     return JSON.parse(stdout).results[0]
   }
   const url=base+'/docs'

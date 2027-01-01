@@ -156,7 +156,7 @@ test('wrap reuses a verified Vif listener by URL, environment or matching port a
 test('wrap refuses an unrelated loopback listener without launching an agent or shutting the listener down',async t=>{
   const {env}=setup(t)
   const url=await listen(t,(_req,res)=>res.end('{"service":"different"}'))
-  const child=spawn(binary,['wrap','--proxy-url',url,'--cmd',process.execPath,'--','-p','"agent ran"'],{env,timeout:8000})
+  const child=spawn(binary,['wrap','--proxy-url',url,'--cmd',process.execPath,'--','-p','"agent ran"'],{env,timeout:cliTimeout(8000)})
   let stdout='',stderr=''
   child.stdout.on('data',chunk=>stdout+=chunk)
   child.stderr.on('data',chunk=>stderr+=chunk)

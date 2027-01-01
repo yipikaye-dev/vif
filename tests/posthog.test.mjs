@@ -8,6 +8,7 @@ import {createServer} from 'node:http'
 import {join} from 'node:path'
 import {test} from 'node:test'
 import {setTimeout as delay} from 'node:timers/promises'
+import {cliTimeout} from './mcp.mjs'
 import {binary,mockProxy,response} from '../eval/proxy_fixture.mjs'
 
 // Fully synthetic inputs. Never inherit a capture key, endpoint or developer ID.
@@ -79,7 +80,7 @@ async function collector(t,reply=(_req,res)=>res.end('{"status":1}')) {
   writeFileSync(file,content)
   function run(args,extra={},status=0) {
     return new Promise((resolve,reject)=>{
-      const child=execFile(binary,args,{cwd,env:{...env,...extra},timeout:10000},(error,stdout,stderr)=>{
+      const child=execFile(binary,args,{cwd,env:{...env,...extra},timeout:cliTimeout(10000)},(error,stdout,stderr)=>{
         if((error?.code??0)!==status) reject(Error(`vif ${args[0]} exit ${error?.code??0}, expected ${status}: ${stderr}`))
         else resolve({stdout,stderr})
       })

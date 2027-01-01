@@ -43,7 +43,7 @@ test('concurrent writers keep whole rows across exactly two rotations',async t=>
   for(let n=0;n<3;n++) {
     await Promise.all(Array.from({length:8},(_,i)=>
       one(binary,i%2?read:['read','--log',log,'item.txt'],
-        {env:{...env,VIF_NO_DAEMON:i%2?'0':'1'},cwd,timeout:15000})))
+        {env:{...env,VIF_NO_DAEMON:i%2?'0':'1'},cwd,timeout:cliTimeout(15000)})))
     const files=[log+'.2',log+'.1',log].filter(existsSync)
     assert.equal(files.flatMap(rows).length,8*(n+1),'concurrent create or rotation lost a row')
   }

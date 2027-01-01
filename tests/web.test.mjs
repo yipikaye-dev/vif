@@ -9,7 +9,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {promisify} from 'node:util'
 import assert from 'node:assert/strict'
-import {binary,server} from './mcp.mjs'
+import {binary, cliTimeout, server} from './mcp.mjs'
 import {fixtureServer,tasks} from '../eval/fixtures.mjs'
 
 function pdf() {
@@ -261,7 +261,7 @@ test('one web shortcut ranks all six linked guides and retains the linked JSON A
   const complete=()=>assert.deepEqual(site.coverage(),{required:8,fetched:8,responses:8,latency_ms:0})
   const ask=async flags=>{
     reset()
-    const {stdout}=await promisify(execFile)(binary,['web',index,...flags,'--query',query],{env,timeout:10000})
+    const {stdout}=await promisify(execFile)(binary,['web',index,...flags,'--query',query],{env,timeout:cliTimeout(10000)})
     complete()
     return stdout
   }
@@ -510,7 +510,7 @@ extendedKeyUsage=serverAuth
     const port=srv.address().port,base='https://127.0.0.1:'+port
     const args={urls:[base+'/index',base+'/other'],follow_links:{max_pages:2}}
     const {stdout}=await promisify(execFile)(binary,['web_query',JSON.stringify(args)],{
-      env:{...process.env,VIF_FIXTURE_PORT:String(port),VIF_FIXTURE_CA:ca},timeout:10000
+      env:{...process.env,VIF_FIXTURE_PORT:String(port),VIF_FIXTURE_CA:ca},timeout:cliTimeout(10000)
     })
     const {results}=JSON.parse(stdout)
     if(!required && results.length && results.every(row=>row.error==='libcurl lacks HTTPS support'))

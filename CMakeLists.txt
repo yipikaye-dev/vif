@@ -315,7 +315,7 @@ if(BUILD_TESTING)
               tests/bump.test.mjs tests/update.test.mjs
               tests/init.test.mjs tests/demo_init.test.mjs tests/service.test.mjs tests/proxy_drain.test.mjs tests/proxy_handover.test.mjs tests/log_rotation.test.mjs tests/production.test.mjs tests/install.test.mjs tests/route.test.mjs tests/proxy.test.mjs tests/proxy_intent.test.mjs tests/proxy_sse.test.mjs
               tests/filter_toml.test.mjs tests/filter_rules.test.mjs tests/filter_starters.test.mjs tests/filter_registry.test.mjs
-              tests/workflows.test.mjs tests/new_diagnostics.test.mjs tests/cloud_filters.test.mjs tests/package_filters.test.mjs
+              tests/workflows.test.mjs tests/workflows_route.test.mjs tests/new_diagnostics.test.mjs tests/cloud_filters.test.mjs tests/package_filters.test.mjs
               tests/diagnostics.test.mjs tests/grouped.test.mjs tests/shield.test.mjs tests/discover.test.mjs tests/filter.test.mjs tests/proxy_structured.test.mjs tests/proxy_v3.test.mjs tests/proxy_tools.test.mjs tests/proxy_compact.test.mjs tests/proxy_overlap.test.mjs tests/proxy_recall.test.mjs tests/wrap.test.mjs tests/blob.test.mjs
               eval/pack_cli.test.mjs eval/test.mjs
               eval/live_ab.test.mjs eval/live_session.test.mjs eval/live_guard.test.mjs
@@ -333,6 +333,10 @@ if(BUILD_TESTING)
       set(test_timeout 600)
     endif()
     set_tests_properties(vif-integration vif-fixtures PROPERTIES TIMEOUT ${test_timeout} ENVIRONMENT "VIF_AUTO_BUGREPORT=;VIF_POSTHOG_KEY=;VIF_POSTHOG_HOST=;VIF_TELEMETRY_ID=;VIF_LOG=;VIF_AB_LOG=;VIF_WEB_CACHE=0;VIF_ALLOW_LOCALHOST=0")
+    if(VIF_SANITIZERS STREQUAL "thread" AND VIF_TSAN_SHARD)
+      # Keep slow hosted runners inside the 14-minute build + test step.
+      set_tests_properties(vif-integration PROPERTIES TIMEOUT 720)
+    endif()
   else()
     message(STATUS "Node.js not found. Skipping vif test registration.")
   endif()

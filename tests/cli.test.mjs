@@ -7,7 +7,7 @@ import {createServer} from 'node:http'
 import {tmpdir} from 'node:os'
 import {dirname,join} from 'node:path'
 import {promisify} from 'node:util'
-import {binary, server} from './mcp.mjs'
+import {binary, cliTimeout, server} from './mcp.mjs'
 
 const run = promisify(execFile)
 test('launcher and engine retain the plain version and agree on revision',async()=>{
@@ -23,7 +23,7 @@ test('launcher and engine retain the plain version and agree on revision',async(
 })
 async function output(argv, port, env={}) {
   const {stdout, stderr} = await run(binary, argv, {
-    timeout: 10000, env: {...process.env, VIF_LOG:undefined, VIF_REQUIRE_COMPLETE:undefined,
+    timeout: cliTimeout(10000), env: {...process.env, VIF_LOG:undefined, VIF_REQUIRE_COMPLETE:undefined,
       VIF_FIXTURE_PORT:port && String(port), ...env}
   })
   assert.equal(stderr, '')

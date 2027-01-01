@@ -8,6 +8,7 @@ import {createServer} from 'node:http'
 import {join} from 'node:path'
 import test from 'node:test'
 import {setTimeout as delay} from 'node:timers/promises'
+import {cliTimeout} from './mcp.mjs'
 import {binary,mockProxy} from '../eval/proxy_fixture.mjs'
 
 const altKey=key+'2', id='adoption-demo'
@@ -95,7 +96,7 @@ async function fixture(t,{xdg=true,stall=false}={}) {
   })
   function run(args,extra={},expected=0) {
     return new Promise((resolve,reject)=>{
-      const child=execFile(binary,args,{cwd:home,env:{...env,...extra},timeout:10000},(e,stdout,stderr)=>{
+      const child=execFile(binary,args,{cwd:home,env:{...env,...extra},timeout:cliTimeout(10000)},(e,stdout,stderr)=>{
         if(e?.signal || (e?.code??0)!==expected)
           reject(Error('Unexpected '+args[0]+' exit '+(e?.signal||e?.code||0)+' '+stderr))
         else resolve({stdout,stderr})

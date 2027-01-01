@@ -71,7 +71,7 @@ async function fixture(t) {
     VIF_UPDATE_URL:manifest,DO_NOT_TRACK:'1',VIF_NO_DAEMON:'1'}
   async function update(args=[],error) {
     requests.length=0
-    const result=await run(join(bin,'vif'),['update','--json',...args],{cwd:home,env,timeout:15000})
+    const result=await run(join(bin,'vif'),['update','--json',...args],{cwd:home,env,timeout:cliTimeout(15000)})
       .catch(e=>e)
     const diagnostic=[args.join(' '),result.message,result.stdout,result.stderr].join('\n')
     if (error) assert.ok(result.code>0,diagnostic)
@@ -209,7 +209,7 @@ async function background(t,{xdg=false}={}) {
   const config=join(env.XDG_CONFIG_HOME||join(home,'.config'),'vif/update.json')
   const state=join(env.XDG_STATE_HOME||join(home,'.local/state'),'vif/update-state.json')
   const invoke=async (args,overrides={})=>{
-    const {stdout,stderr}=await run(join(bin,'vif'),args,{cwd:home,env:{...env,...overrides},timeout:10000})
+    const {stdout,stderr}=await run(join(bin,'vif'),args,{cwd:home,env:{...env,...overrides},timeout:cliTimeout(10000)})
     assert.equal(stderr,'',args.join(' '))
     return stdout
   }

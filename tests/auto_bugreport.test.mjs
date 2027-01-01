@@ -8,6 +8,7 @@ import {chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync
         symlinkSync, writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
+import {cliTimeout} from './mcp.mjs'
 import {binary,mockProxy,response} from '../eval/proxy_fixture.mjs'
 
 const secret=['sk','DummyOnly'.repeat(5)].join('-')
@@ -67,7 +68,7 @@ async function fixture(t,{remote=false,xdg=true,reply}={}) {
   if(remote)env.VIF_POSTHOG_KEY=key
   function run(args,code=0,extra={}) {
     return new Promise((resolve,reject)=>{
-      const proc=execFile(binary,args,{cwd,env:{...env,...extra},timeout:10000},(err,stdout,stderr)=>{
+      const proc=execFile(binary,args,{cwd,env:{...env,...extra},timeout:cliTimeout(10000)},(err,stdout,stderr)=>{
         if(err?.signal || (err?.code??0)!==code)
           reject(Error('Unexpected '+args[0]+' status '+(err?.signal||err?.code||0)+', expected '+code))
         else resolve({stdout,stderr})
