@@ -4,7 +4,7 @@ import {execFileSync} from 'node:child_process'
 import {existsSync,mkdtempSync,mkdirSync,readFileSync,rmSync,symlinkSync,writeFileSync} from 'node:fs'
 import {dirname,join} from 'node:path'
 import {tmpdir} from 'node:os'
-import {binary} from './mcp.mjs'
+import {binary, cliTimeout} from './mcp.mjs'
 
 const now=Date.now(), day=86400000, iso=t=>new Date(t).toISOString()
 const proxy=(extra={})=>({ts_ms:now,tool:'proxy',kind:'proxy',op:'compress',cache_hit:false,cache_hits:0,
@@ -21,7 +21,7 @@ function fixture(t){
   const env={HOME:home,PATH:'/usr/bin:/bin',VIF_NO_DAEMON:'1',COLUMNS:'42'}
   const cwd=join(home,'private-project'),log=join(home,'.local/state/vif/usage.jsonl')
   mkdirSync(cwd)
-  const run=(...args)=>execFileSync(binary,args,{env,cwd,encoding:'utf8',timeout:5000,stdio:'pipe'})
+  const run=(...args)=>execFileSync(binary,args,{env,cwd,encoding:'utf8',timeout:cliTimeout(5000),stdio:'pipe'})
   const discover=(...args)=>JSON.parse(run('discover','--json',...args))
   return {env,home,cwd,run,log,discover}
 }

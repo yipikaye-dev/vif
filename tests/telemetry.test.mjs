@@ -6,7 +6,7 @@ import {appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdi
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {test} from 'node:test'
-import {binary} from './mcp.mjs'
+import {binary, cliTimeout} from './mcp.mjs'
 
 function fixture(t) {
   const cwd = mkdtempSync(join(tmpdir(), 'vif-telemetry-'))
@@ -17,7 +17,7 @@ function fixture(t) {
   const env = {HOME: cwd, PATH: '/usr/bin:/bin', VIF_FIXTURE_PORT: '0'}
   function run(args, input = '', extra = {}) {
     return execFileSync(binary, args, {cwd, env: {...env, ...extra}, input, encoding: 'utf8',
-      timeout: 5000, stdio: ['pipe', 'pipe', 'pipe']})
+      timeout: cliTimeout(5000), stdio: ['pipe', 'pipe', 'pipe']})
   }
   function mcp(requests, flags = [], extra = {}) {
     const input = requests.map((request, i) => JSON.stringify({jsonrpc: '2.0', id: 'private-id-' + i, ...request}))

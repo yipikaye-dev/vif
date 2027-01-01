@@ -4,7 +4,7 @@ import {mkdtempSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {test} from 'node:test'
-import {binary} from './mcp.mjs'
+import {binary, cliTimeout} from './mcp.mjs'
 
 const minimum = 'name = "example"\nmatch = ["example", "list"]\n'
 
@@ -19,7 +19,7 @@ function tester(t, fixture) {
   return (source, valid = false) => {
     writeFileSync(path, source, {mode:0o600})
     const run = spawnSync(binary, ['filter','--test',path], {
-      cwd:dir, encoding:'utf8', timeout:5000,
+      cwd:dir, encoding:'utf8', timeout:cliTimeout(5000),
       env:{...process.env, HOME:dir, VIF_LOG:'', VIF_ROUTE_BYPASS:'', VIF_PROJECT_FILTERS:''}
     })
     assert.ifError(run.error)

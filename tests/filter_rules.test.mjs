@@ -4,7 +4,7 @@ import {spawnSync} from 'node:child_process'
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {binary} from './mcp.mjs'
+import {binary, cliTimeout} from './mcp.mjs'
 
 function setup(t) {
   const dir = mkdtempSync(join(tmpdir(), 'vif-rules-'))
@@ -16,7 +16,7 @@ function setup(t) {
       ? ['run', '--filter-file', file, '--', 'sh', '-c', 'cat; exit '+status]
       : ['filter', '--filter-file', file]
     const result = spawnSync(binary, args, {
-      input, cwd:dir, timeout:5000, maxBuffer:8*1024*1024,
+      input, cwd:dir, timeout:cliTimeout(5000), maxBuffer:8*1024*1024,
       env:{...process.env, HOME:dir, VIF_LOG:'', VIF_ROUTE_BYPASS:'', VIF_PROJECT_FILTERS:''}
     })
     assert.ifError(result.error)
@@ -97,7 +97,7 @@ test('filter --test reports invalid regex offsets without printing the pattern',
   for (const bad of ["keep=['sensitive(']", "strip=['sensitive[']", "replace=[{pattern='sensitive(',with=''}]"]) {
     writeFileSync(file, 'name="demo"\nmatch=["demo"]\n'+bad+'\n', {mode:0o600})
     const result = spawnSync(binary, ['filter','--test',file], {
-      cwd:dir, timeout:5000, encoding:'utf8', env:{...process.env, HOME:dir, VIF_LOG:'', VIF_ROUTE_BYPASS:''}
+      cwd:dir, timeout:cliTimeout(5000), encoding:'utf8', env:{...process.env, HOME:dir, VIF_LOG:'', VIF_ROUTE_BYPASS:''}
     })
     assert.ifError(result.error)
     assert.ok(result.status > 0)

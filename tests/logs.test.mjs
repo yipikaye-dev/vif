@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import {cliTimeout} from './mcp.mjs'
 
 const binary = process.env.VIF_BIN || resolve(dirname(fileURLToPath(import.meta.url)), '../build/vif')
 const root = mkdtempSync(join(tmpdir(), 'vif-logs-'))
@@ -12,7 +13,7 @@ after(() => rmSync(root, { recursive: true, force: true }))
 
 function run(args) {
   const result = spawnSync(binary, ['code_query', '--root', root], {
-    input: JSON.stringify({ op:'aggregate', ...args }), encoding:'utf8', timeout:15000
+    input: JSON.stringify({ op:'aggregate', ...args }), encoding:'utf8', timeout:cliTimeout(15000)
   })
   assert.ifError(result.error)
   return result

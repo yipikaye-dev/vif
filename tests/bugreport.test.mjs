@@ -7,7 +7,7 @@ import {createServer} from 'node:http'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {promisify} from 'node:util'
-import {binary} from './mcp.mjs'
+import {binary, cliTimeout} from './mcp.mjs'
 
 function fixture(t) {
   const home=mkdtempSync(join(tmpdir(),'vif-report-'))
@@ -17,7 +17,7 @@ function fixture(t) {
   mkdirSync(cwd)
   mkdirSync(join(home,'.local/state/vif'),{recursive:true})
   const env={HOME:home,SHELL:join(cwd,'zsh'),PATH:'/usr/bin:/bin',VIF_NO_DAEMON:'1'}
-  const options={cwd,env,encoding:'utf8',timeout:5000,stdio:['pipe','pipe','pipe']}
+  const options={cwd,env,encoding:'utf8',timeout:cliTimeout(5000),stdio:['pipe','pipe','pipe']}
   const run=(...args)=>execFileSync(binary,args,options)
   return {env,options,home,log,cwd,run}
 }

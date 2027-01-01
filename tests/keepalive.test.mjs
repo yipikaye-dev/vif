@@ -5,12 +5,12 @@ import {existsSync,mkdtempSync,rmSync,statSync,writeFileSync} from 'node:fs'
 import {connect} from 'node:net'
 import {join} from 'node:path'
 import test from 'node:test'
-import {binary} from './mcp.mjs'
+import {binary, cliTimeout} from './mcp.mjs'
 
 function fixture(t,idle=10) {
   const cwd=mkdtempSync('/tmp/vif-wire-')
   const env={HOME:cwd,VIF_DAEMON_DIR:join(cwd,'.run'),VIF_DAEMON_IDLE:String(idle)}
-  const daemon=op=>execFileSync(binary,['daemon',op],{cwd,env,encoding:'utf8',timeout:5000}).trimEnd()
+  const daemon=op=>execFileSync(binary,['daemon',op],{cwd,env,encoding:'utf8',timeout:cliTimeout(5000)}).trimEnd()
   const path=daemon('path')
   assert.equal(existsSync(path),false)
   assert.equal(daemon('start'),path)

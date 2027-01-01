@@ -12,7 +12,7 @@ import test from 'node:test'
 import {setTimeout as wait} from 'node:timers/promises'
 import {promisify} from 'node:util'
 import {gzipSync} from 'node:zlib'
-import {binary} from './mcp.mjs'
+import {binary, cliTimeout} from './mcp.mjs'
 
 const mac=process.platform==='darwin'
 // Node itself might be running under Rosetta on an arm64 Mac.
@@ -362,7 +362,7 @@ test('update pins the requested release, verifies a dry-run, then replaces both 
   assert.deepEqual(requests,fetched)
   const socketDir=mkdtempSync('/tmp/vif-handover-')
   t.after(()=>rmSync(socketDir,{recursive:true,force:true}))
-  const socket=execFileSync(join(bin,'vif'),['daemon','start'],{encoding:'utf8',timeout:8000,
+  const socket=execFileSync(join(bin,'vif'),['daemon','start'],{encoding:'utf8',timeout:cliTimeout(8000),
     env:{HOME:home,PATH:'/usr/bin:/bin',VIF_DAEMON_DIR:socketDir,VIF_DAEMON_IDLE:'20'}}).trim()
   assert.ok(existsSync(socket))
   const result=await update(['--version',next])

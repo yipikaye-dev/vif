@@ -5,7 +5,7 @@ import {copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync
   readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {dirname,join} from 'node:path'
-import {binary} from './mcp.mjs'
+import {binary, cliTimeout} from './mcp.mjs'
 
 function fixture(t) {
   const home = mkdtempSync(join(realpathSync(tmpdir()),'vif-init-'))
@@ -13,7 +13,7 @@ function fixture(t) {
   const cwd = join(home,'project')
   mkdirSync(cwd)
   const run = (args=[], expect=0, executable=binary)=>{
-    const result=spawnSync(executable,['init',...args],{cwd,encoding:'utf8',timeout:5000,
+    const result=spawnSync(executable,['init',...args],{cwd,encoding:'utf8',timeout:cliTimeout(5000),
       env:{HOME:home,PATH:'/usr/bin:/bin'}})
     assert.equal(result.status,expect,result.stderr || result.stdout || result.error?.message)
     if (!expect) assert.equal(result.stderr,'')
@@ -261,7 +261,7 @@ test('the executable path is resolved through a symlink, safely quoted and updat
   const command=JSON.parse(read(config)).hooks.PreToolUse[0].hooks[0].command
   const result=spawnSync('/bin/sh',['-c',command],{cwd,env:{HOME:home,PATH:'/bin:/usr/bin',VIF_NO_DAEMON:'1'},
     input:JSON.stringify({tool_name:'Bash',cwd,hook_event_name:'PreToolUse',
-      tool_input:{command:'cat AGENTS.md AGENTS.md'}}),encoding:'utf8',timeout:5000})
+      tool_input:{command:'cat AGENTS.md AGENTS.md'}}),encoding:'utf8',timeout:cliTimeout(5000)})
   assert.equal(result.status,0,result.stderr)
   assert.match(JSON.parse(result.stdout).hookSpecificOutput.updatedInput.command,/^vif read /)
   runProject(['--with-hook'])

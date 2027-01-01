@@ -6,12 +6,13 @@ import {chmodSync,existsSync,linkSync,mkdirSync,mkdtempSync,readFileSync,realpat
   symlinkSync,utimesSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
+import {cliTimeout} from './mcp.mjs'
 import {binary,mockProxy,response} from '../eval/proxy_fixture.mjs'
 
 const idFor=raw=>createHash('sha256').update(raw).digest('hex').slice(0,16)
 function run(home,dir,args,fail=false) {
   const result=spawnSync(binary,['blob',...args],{
-    env:{HOME:home,PATH:process.env.PATH,VIF_BLOB_DIR:dir},timeout:5000,encoding:'utf8'})
+    env:{HOME:home,PATH:process.env.PATH,VIF_BLOB_DIR:dir},timeout:cliTimeout(5000),encoding:'utf8'})
   assert.ifError(result.error)
   if(fail) {
     assert.notEqual(result.status,0,args.join(' '))

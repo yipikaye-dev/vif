@@ -4,10 +4,10 @@ import {spawnSync} from 'node:child_process'
 import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
-import {binary} from './mcp.mjs'
+import {binary, cliTimeout} from './mcp.mjs'
 
 function invoke(args,input='',env={},status=0) {
-  const r=spawnSync(binary,args,{timeout:10000,input,encoding:'utf8',maxBuffer:8*1024*1024,
+  const r=spawnSync(binary,args,{timeout:cliTimeout(10000),input,encoding:'utf8',maxBuffer:8*1024*1024,
     env:{...process.env,VIF_LOG:'',VIF_ROUTE_BYPASS:'',...env}})
   assert.ifError(r.error)
   assert.equal(r.status,status,r.stderr)

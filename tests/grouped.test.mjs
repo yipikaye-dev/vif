@@ -4,7 +4,7 @@ import {spawnSync} from 'node:child_process'
 import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
-import {binary} from './mcp.mjs'
+import {binary, cliTimeout} from './mcp.mjs'
 
 function fixture(t) {
   const cwd = mkdtempSync(join(tmpdir(), 'vif-diagnostics-'))
@@ -13,7 +13,7 @@ function fixture(t) {
   for (const file of ['example.ts', 'app.py', 'lib.rs', 'spec.js', 'app_test.go'])
     writeFileSync(join(cwd,'src',file), 'first\nSOURCE_2\nthird\nfourth\nfifth\nsixth\nseventh\nSOURCE_8\n')
   return (args,input='',status=0)=>{
-    const out=spawnSync(binary,args,{cwd,timeout:8000,encoding:'utf8',input,
+    const out=spawnSync(binary,args,{cwd,timeout:cliTimeout(8000),encoding:'utf8',input,
       env:{...process.env,VIF_LOG:'',VIF_ROUTE_BYPASS:'',PATH:cwd+':'+process.env.PATH}})
     assert.ifError(out.error)
     assert.equal(out.status,status,out.stderr||out.stdout)

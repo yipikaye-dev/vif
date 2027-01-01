@@ -4,7 +4,7 @@ import {spawnSync} from 'node:child_process'
 import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {binary} from './mcp.mjs'
+import {binary, cliTimeout} from './mcp.mjs'
 
 function setup(t) {
   const home = mkdtempSync(join(tmpdir(), 'vif-demo-'))
@@ -12,7 +12,7 @@ function setup(t) {
   const cwd = join(home, 'project')
   mkdirSync(cwd)
   const env = {HOME: home, PATH: process.env.PATH, VIF_LOG: join(home, 'usage.jsonl')}
-  const run = (...args) => spawnSync(binary, args, {cwd, env, encoding: 'utf8', timeout: 10000})
+  const run = (...args) => spawnSync(binary, args, {cwd, env, encoding: 'utf8', timeout: cliTimeout(10000)})
   return {cwd, home, env, run}
 }
 
@@ -52,7 +52,7 @@ import errno, os, pty, select, subprocess, sys, time
 master, slave = pty.openpty()
 p = subprocess.Popen(sys.argv[1:], stdin=slave, stdout=slave, stderr=slave)
 answers = sys.stdin.buffer.read()
-deadline = time.monotonic() + 8
+deadline = time.monotonic() + ${cliTimeout(8000) / 1000}
 while True:
     if not select.select([master], [], [], 0.1)[0]:
         if p.poll() is not None: break
@@ -77,7 +77,7 @@ const noPython = spawnSync('python3', ['-B', '--version']).status !== 0
 function interactive(context, input, ...opts) {
   const {cwd, env} = context
   const run = spawnSync('python3', ['-B', '-c', pty, binary, 'init', '--interactive', ...opts],
-    {cwd, env, input, encoding: 'utf8', timeout: 15000})
+    {cwd, env, input, encoding: 'utf8', timeout: cliTimeout(8000) + 7000})
   assert.equal(run.status, 0, run.stderr || run.stdout || run.error?.message)
   return run.stdout
 }

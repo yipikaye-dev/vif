@@ -5,6 +5,12 @@ import {createInterface} from 'node:readline'
 import {resolve} from 'node:path'
 
 export const binary = resolve(process.env.VIF_BIN || 'build/vif')
+// Only for outer process watchdogs. Cold instrumented launches can include
+// the launcher, daemon and standalone fallback, even with a minimal child env.
+export function cliTimeout(ms) {
+  return process.env.VIF_TEST_SANITIZED === '1' ? Math.max(ms, 25_000) : ms
+}
+
 export function server(t, root, fixturePort, extraEnv={}, args=[]) {
   const env = {...process.env,VIF_LOG:undefined,...extraEnv}
   if (fixturePort == null) delete env.VIF_FIXTURE_PORT

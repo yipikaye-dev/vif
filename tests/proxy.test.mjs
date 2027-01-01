@@ -8,6 +8,7 @@ import {join} from 'node:path'
 import {test} from 'node:test'
 import {setTimeout as sleep} from 'node:timers/promises'
 import {deflateSync,gzipSync} from 'node:zlib'
+import {cliTimeout} from './mcp.mjs'
 import {binary,mockProxy,response} from '../eval/proxy_fixture.mjs'
 
 const hash=raw=>createHash('sha256').update(raw).digest('hex').slice(0,16)+'.txt'
@@ -448,7 +449,7 @@ test('rejects unsafe setup, cross-origin requests and redirects without leaking 
                      ['--blob-dir',link],['--blob-dir',real],['--min-bytes','-4'],
                      ['--blob-ttl-hours','-1'],['--blob-ttl-hours','1h'],['--blob-ttl-hours','']]) {
     // Under TSan the first libcurl teardown can exceed two seconds on macOS.
-    const timeout=process.env.VIF_TEST_SANITIZED==='1'?10000:2000
+    const timeout=cliTimeout(2000)
     const result=spawnSync(binary,['proxy',...opts],{encoding:'utf8',timeout,env:{HOME:p.home}})
     assert.ifError(result.error)
     assert.equal(result.status,1)

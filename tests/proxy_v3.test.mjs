@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
 import {test} from 'node:test'
+import {cliTimeout} from './mcp.mjs'
 import {binary,mockProxy,response} from '../eval/proxy_fixture.mjs'
 
 const endpoint='/api/v1/responses'
@@ -26,7 +27,7 @@ test('shaping off and a full holdout leave structured policy, whitespace and use
 test('output policy rejects invalid CLI or environment, including a nonfinite holdout',()=>{
   for(const args of [['--output-shaper','secret'],...['-0.5','2','1x','nan','inf'].map(n=>['--output-holdout',n]),[]]){
     const r=spawnSync(binary,['proxy','--listen','127.0.0.1:0',...args],{
-      env:{...process.env,VIF_OUTPUT_SHAPER:args.length?'off':'invalid'},encoding:'utf8',timeout:2500})
+      env:{...process.env,VIF_OUTPUT_SHAPER:args.length?'off':'invalid'},encoding:'utf8',timeout:cliTimeout(2500)})
     assert.ifError(r.error)
     assert.ok(r.status>0)
     assert.match(r.stderr,/holdout|off, terse or concise/)

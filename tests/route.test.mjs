@@ -4,7 +4,7 @@ import {spawnSync} from 'node:child_process'
 import {linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {binary} from './mcp.mjs'
+import {binary, cliTimeout} from './mcp.mjs'
 
 function fixture(t) {
   const home=mkdtempSync(join(realpathSync(tmpdir()),'vif-route-'))
@@ -18,7 +18,7 @@ function fixture(t) {
   symlinkSync('src',join(cwd,'alias'))
   linkSync(join(home,'outside'),join(cwd,'hardlink'))
   const run=(args,input,env={})=>{
-    const r=spawnSync(binary,['route',...args],{cwd,input,encoding:'utf8',timeout:5000,
+    const r=spawnSync(binary,['route',...args],{cwd,input,encoding:'utf8',timeout:cliTimeout(5000),
       env:{...process.env,VIF_LOG:undefined,VIF_ROUTE_BYPASS:undefined,VIF_ALLOW_LOCALHOST:undefined,
         VIF_FIXTURE_PORT:undefined,...env}})
     assert.equal(r.status,0,r.stderr||r.error?.message)

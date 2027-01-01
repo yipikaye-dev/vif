@@ -8,7 +8,7 @@ import {setTimeout as delay} from 'node:timers/promises'
 import {once} from 'node:events'
 import {dirname, join} from 'node:path'
 import {chmodSync, copyFileSync, mkdtempSync, mkdirSync, readFileSync, statSync, writeFileSync, rmSync, symlinkSync, existsSync} from 'node:fs'
-import {binary} from './mcp.mjs'
+import {binary, cliTimeout} from './mcp.mjs'
 
 function fixture(t) {
   // macOS has only 104 bytes for a socket pathname, including the build ID.
@@ -17,7 +17,7 @@ function fixture(t) {
   const cwd=join(home,'project'), log=join(home,'events.jsonl')
   mkdirSync(cwd)
   const env={HOME:home,PATH:'/usr/bin:/bin',VIF_DAEMON_DIR:join(home,'sock'),VIF_DAEMON_IDLE:'2',VIF_LOG:log}
-  const options={cwd,env,encoding:'utf8',timeout:5000,stdio:['pipe','pipe','pipe']}
+  const options={cwd,env,encoding:'utf8',timeout:cliTimeout(5000),stdio:['pipe','pipe','pipe']}
   const run=(...args)=>execFileSync(binary,args,options)
   const check=()=>JSON.parse(run('doctor','--json'))
   const stats=(...args)=>JSON.parse(run('stats','--json',...args))

@@ -9,7 +9,7 @@ import {createServer} from 'node:net'
 import {join, resolve} from 'node:path'
 import {setTimeout as wait} from 'node:timers/promises'
 import {VifClient} from '../sdk/node/vif-client.mjs'
-import {binary} from './mcp.mjs'
+import {binary, cliTimeout} from './mcp.mjs'
 
 const unusual = "λ 'quoted' %0A\r\n 100%.txt"
 
@@ -41,7 +41,7 @@ function fixture(t, idle = 5) {
   delete process.env.VIF_DAEMON_TRACE
   function direct(args) {
     const {status, stdout, stderr, error} = spawnSync(binary, args, {
-      cwd, env:{...process.env, VIF_NO_DAEMON:'1'}, timeout:5000,
+      cwd, env:{...process.env, VIF_NO_DAEMON:'1'}, timeout:cliTimeout(5000),
     })
     assert.ifError(error)
     return {status, stdout, stderr}
@@ -155,7 +155,7 @@ from vif_client import VifClient
 cwd, filename = sys.argv[2:]
 def direct(*args):
     p = subprocess.run([os.environ['SDK_BIN'], *args], cwd=cwd, capture_output=True,
-                       env=dict(os.environ, VIF_NO_DAEMON='1'), timeout=5)
+                       env=dict(os.environ, VIF_NO_DAEMON='1'), timeout=${cliTimeout(5000) / 1000})
     return dict(status=p.returncode, stdout=p.stdout, stderr=p.stderr)
 with VifClient() as client:
     assert client.read(filename, cwd=cwd) == direct('read', filename)

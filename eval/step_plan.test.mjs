@@ -4,7 +4,7 @@ import {execFileSync} from 'node:child_process'
 import {existsSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {binary} from '../tests/mcp.mjs'
+import {binary, cliTimeout} from '../tests/mcp.mjs'
 import {batchReads,localTimingPlan,planStep,stepInputs,stepNotes,webURL} from './step_plan.mjs'
 import {safeCommand} from './step_data.mjs'
 
@@ -307,7 +307,7 @@ test('offline smoke measures real native and stock fixed templates on the same f
   t.after(()=>rmSync(cwd,{recursive:true,force:true}))
   const env={LC_ALL:'C',VIF_LOG:'',VIF_WEB_CACHE:'0',PATH:'/usr/bin:/bin',HOME:cwd}
   const run=([name,...args],input='')=>execFileSync(name==='vif'?binary:'/usr/bin/'+name,args,
-    {cwd,env,encoding:'utf8',input,timeout:5000})
+    {cwd,env,encoding:'utf8',input,timeout:name==='vif'?cliTimeout(5000):5000})
   writeFileSync(join(cwd,'workers.log'),[
     'env=prod status=501 service=api id=1','env=prod status=502 service=api id=1',
     'env=prod status=502 service=web id=2','env=test status=500 service=test id=3',

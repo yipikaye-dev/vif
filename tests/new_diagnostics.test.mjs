@@ -4,7 +4,7 @@ import {spawnSync} from 'node:child_process'
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {binary} from './mcp.mjs'
+import {binary, cliTimeout} from './mcp.mjs'
 
 // Synthetic output only. Do not require the respective toolchains or invoke
 // package managers in CTest. Feed the same bytes to the streamed and stdin parsers.
@@ -13,7 +13,7 @@ function fixture(t, file) {
   t.after(() => rmSync(cwd, {recursive:true, force:true}))
   if (file) writeFileSync(join(cwd,file), 'top\nACTIONABLE_SOURCE\nend\n')
   const run = (args,input,status) => {
-    const r = spawnSync(binary,args,{cwd,input,encoding:'utf8',timeout:8000,
+    const r = spawnSync(binary,args,{cwd,input,encoding:'utf8',timeout:cliTimeout(8000),
       env:{...process.env,VIF_LOG:'',VIF_ROUTE_BYPASS:''}})
     assert.ifError(r.error)
     assert.equal(r.status,status,r.stderr || r.stdout)

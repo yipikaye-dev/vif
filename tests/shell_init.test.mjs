@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto'
 import {existsSync,mkdirSync,mkdtempSync,rmSync,symlinkSync,writeFileSync} from 'node:fs'
 import {dirname,join} from 'node:path'
 import {test} from 'node:test'
-import {binary} from './mcp.mjs'
+import {binary, cliTimeout} from './mcp.mjs'
 
 const zsh='/bin/zsh'
 const needsZsh={skip:!existsSync(zsh)}
@@ -16,7 +16,7 @@ function fixture(t,idle=5) {
   const env={HOME:root,PATH:dirname(binary)+':/usr/bin:/bin',VIF_DAEMON_IDLE:String(idle),
     VIF_DAEMON_DIR:join(root,"sock'et"),VIF_BLOB_DIR:join(root,'test blobs')}
   const execute=(exe,args,extra={})=>{
-    const r=spawnSync(exe,args,{cwd:root,env:{...env,...extra},timeout:12000,stdio:['ignore','pipe','pipe']})
+    const r=spawnSync(exe,args,{cwd:root,env:{...env,...extra},timeout:cliTimeout(12000),stdio:['ignore','pipe','pipe']})
     assert.ifError(r.error)
     assert.equal(r.signal,null,r.stderr?.toString())
     return {status:r.status,stdout:r.stdout,stderr:r.stderr}

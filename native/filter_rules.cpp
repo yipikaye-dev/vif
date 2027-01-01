@@ -31,7 +31,14 @@ Code compile(View pattern) {
 struct Exhausted {};
 struct Matcher {
     using Clock = std::chrono::steady_clock;
-    const Clock::time_point deadline = Clock::now() + std::chrono::milliseconds(100);
+    // Under TSan a scheduling pause during PCRE2 callouts can exhaust the
+    // wall clock alone. Keep the work, memory and output limits identical.
+#ifdef VIF_TSAN_TEST
+    static constexpr auto time_limit = std::chrono::seconds(5);
+#else
+    static constexpr auto time_limit = std::chrono::milliseconds(100);
+#endif
+    const Clock::time_point deadline = Clock::now() + time_limit;
     static constexpr size_t scan_limit = 128 * 1024 * 1024;
     size_t steps = 0, calls = 0, bytes = 0, cursor = 0, traversed = 0;
     std::unique_ptr<pcre2_match_context, decltype(&pcre2_match_context_free)> ctx{

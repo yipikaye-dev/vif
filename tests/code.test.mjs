@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import {cliTimeout} from './mcp.mjs'
 
 const binary = process.env.VIF_BIN || resolve(dirname(fileURLToPath(import.meta.url)), '../build/vif')
 const temp = mkdtempSync(join(tmpdir(), 'vif-code-'))
@@ -17,7 +18,7 @@ function put(name, contents) {
 }
 function invoke(args) {
   return spawnSync(binary, ['code_query', '--root', root], {
-    input: JSON.stringify(args), encoding: 'utf8', timeout: 10000
+    input: JSON.stringify(args), encoding: 'utf8', timeout: cliTimeout(10000)
   })
 }
 function query(args) {

@@ -5,7 +5,7 @@ import {promisify} from 'node:util'
 import {existsSync,mkdtempSync,readFileSync,rmSync,statSync,symlinkSync,writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
-import {binary,server} from './mcp.mjs'
+import {binary, cliTimeout, server} from './mcp.mjs'
 import {mockProxy} from '../eval/proxy_fixture.mjs'
 
 function fixture(t,cap) {
@@ -14,7 +14,7 @@ function fixture(t,cap) {
   const log=join(cwd,'usage.jsonl')
   writeFileSync(join(cwd,'item.txt'),'file contents\n')
   const env={HOME:cwd,PATH:'/usr/bin:/bin',VIF_LOG:log,VIF_LOG_MAX_BYTES:String(cap),VIF_NO_DAEMON:'1'}
-  const run=(...args)=>execFileSync(binary,args,{cwd,env,encoding:'utf8',timeout:10000})
+  const run=(...args)=>execFileSync(binary,args,{cwd,env,encoding:'utf8',timeout:cliTimeout(10000)})
   return {cwd,env,log,run}
 }
 function rows(path) {

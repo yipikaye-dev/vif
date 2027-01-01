@@ -4,7 +4,7 @@ import {spawnSync} from 'node:child_process'
 import {chmodSync,copyFileSync,existsSync,linkSync,mkdirSync,mkdtempSync,readFileSync,
   realpathSync,rmSync,statSync,symlinkSync,writeFileSync} from 'node:fs'
 import {dirname,join} from 'node:path'
-import {binary} from './mcp.mjs'
+import {binary, cliTimeout} from './mcp.mjs'
 
 const engine=join(dirname(realpathSync(binary)),'vifd')
 const strict={VIF_REQUIRE_COMPLETE:'1'}
@@ -22,7 +22,7 @@ function fixture(t) {
   const env={PATH:'/usr/bin:/bin',VIF_DAEMON_DIR:join(base,'.run'),VIF_DAEMON_IDLE:'1'}
   // Invalid text can fall back through a cold daemon and the standalone
   // engine. Each process initializes its own sanitizer runtime.
-  const timeout=process.env.VIF_TEST_SANITIZED==='1'?25000:8000
+  const timeout=cliTimeout(8000)
   function compare(args,{fast=false,status=0,extra={},cwd=root}={}) {
     function run(exe,overrides={}) {
       const r=spawnSync(exe,args,{cwd,env:{...env,...extra,...overrides},timeout})

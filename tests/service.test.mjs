@@ -7,7 +7,7 @@ import {once} from 'node:events'
 import {existsSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,realpathSync,rmSync,statSync,symlinkSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join,dirname} from 'node:path'
-import {binary} from './mcp.mjs'
+import {binary, cliTimeout} from './mcp.mjs'
 
 const mac=process.platform==='darwin'
 const read=p=>readFileSync(p,'utf8')
@@ -28,7 +28,7 @@ case "$1 $2" in
   *) exit 2;;
 esac
 `,{mode:0o700})
-  const opts={cwd:home,env:{PATH:home,HOME:home},encoding:'utf8',timeout:10000}
+  const opts={cwd:home,env:{PATH:home,HOME:home},encoding:'utf8',timeout:cliTimeout(10000)}
   const run=(args,code=0)=>{
     const result=spawnSync(binary,['service',...args],opts)
     assert.equal(result.status,code,args.join(' ')+' '+(result.stderr||result.stdout||result.error))

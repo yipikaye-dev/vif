@@ -8,7 +8,7 @@ import {connect} from 'node:net'
 import {once} from 'node:events'
 import {setTimeout as wait} from 'node:timers/promises'
 import {promisify} from 'node:util'
-import {binary} from './mcp.mjs'
+import {binary, cliTimeout} from './mcp.mjs'
 
 function fixture(t,idle=30) {
   // Keep room for a build-specific socket name under Darwin's 104-byte limit.
@@ -22,7 +22,7 @@ function fixture(t,idle=30) {
   })
   writeFileSync(join(root,'app.js'),'function rateLimit(){ return 12 }\n')
   function run(args,extra={},input='',status=0) {
-    const r=spawnSync(binary,args,{cwd:root,input,encoding:'utf8',timeout:8000,env:{...env,...extra}})
+    const r=spawnSync(binary,args,{cwd:root,input,encoding:'utf8',timeout:cliTimeout(8000),env:{...env,...extra}})
     assert.equal(r.status,status,r.stderr || r.error?.message)
     const pid=Number(r.stderr.match(/^vifd: pid=(\d+)$/m)?.[1])
     if (pid) pids.add(pid)

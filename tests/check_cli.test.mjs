@@ -6,7 +6,7 @@ import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, w
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {setTimeout as wait} from 'node:timers/promises'
-import {binary} from './mcp.mjs'
+import {binary, cliTimeout} from './mcp.mjs'
 
 function fixture(t) {
   const dir=mkdtempSync(join(tmpdir(),'vif check '))
@@ -15,7 +15,7 @@ function fixture(t) {
   mkdirSync(root)
   function run(...args) {
     const result=spawnSync(binary,['check','--root',root,...args],{
-      timeout:15000,encoding:'utf8',env:{...process.env,NODE_TEST_CONTEXT:undefined,VIF_LOG:'',VIF_DEMO:'first'}
+      timeout:cliTimeout(15000),encoding:'utf8',env:{...process.env,NODE_TEST_CONTEXT:undefined,VIF_LOG:'',VIF_DEMO:'first'}
     })
     assert.ifError(result.error)
     return result

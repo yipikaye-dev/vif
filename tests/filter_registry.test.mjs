@@ -4,7 +4,7 @@ import {chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, r
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {test} from 'node:test'
-import {binary} from './mcp.mjs'
+import {binary, cliTimeout} from './mcp.mjs'
 
 const raw = 'tick 1\ntick 2\nwarning: disk\nresult\n'
 const reduced = 'warning: disk\nresult\n'
@@ -24,7 +24,7 @@ function fixture(t) {
   for (const cmd of ['task','gh','helm','flyctl']) writeFileSync(join(root,cmd),
     '#!/bin/sh\n/bin/cat\nexit "$MOCK_STATUS"\n',{mode:0o700})
   const call=(args,input='',env={},status=0)=>{
-    const r=spawnSync(binary,args,{cwd:root,timeout:7000,encoding:'utf8',input,env:{
+    const r=spawnSync(binary,args,{cwd:root,timeout:cliTimeout(7000),encoding:'utf8',input,env:{
       ...process.env,PATH:root+':'+process.env.PATH,HOME:root,VIF_ROUTE_BYPASS:'',VIF_LOG:'',
       VIF_PROJECT_FILTERS:'',MOCK_STATUS:'0',...env}})
     assert.ifError(r.error)

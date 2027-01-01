@@ -8,7 +8,7 @@ import {dirname,join} from 'node:path'
 import test from 'node:test'
 import {setTimeout as wait} from 'node:timers/promises'
 import {VifClient} from '../sdk/node/vif-client.mjs'
-import {binary} from './mcp.mjs'
+import {binary, cliTimeout} from './mcp.mjs'
 
 const width=16
 const all=fn=>Promise.all(Array.from({length:width},(_,i)=>fn(i)))
@@ -45,7 +45,7 @@ function fixture(t,copy=false) {
     copyFileSync(enginePath,engine)
   }
   writeFileSync(join(cwd,'app.js'),source(0))
-  const path=()=>execFileSync(bin,['daemon','path'],{cwd,env,timeout:10000,encoding:'utf8'}).trim()
+  const path=()=>execFileSync(bin,['daemon','path'],{cwd,env,timeout:cliTimeout(10000),encoding:'utf8'}).trim()
   function client() {
     const c=new VifClient({bin,env})
     clients.push(c)

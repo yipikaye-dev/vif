@@ -4,7 +4,7 @@ import {mkdtempSync, writeFileSync, mkdirSync, rmSync, symlinkSync} from 'node:f
 import {tmpdir} from 'node:os'
 import {join, dirname, delimiter} from 'node:path'
 import {spawnSync} from 'node:child_process'
-import {binary} from './mcp.mjs'
+import {binary, cliTimeout} from './mcp.mjs'
 import {tasks,setup,checkArgv} from '../eval/fixtures.mjs'
 
 function project(t) {
@@ -20,7 +20,7 @@ function ask(root, messages, flags=['--allow-exec']) {
   const result=spawnSync(binary,['mcp','--root',root,...flags],{
     env:{PATH:[dirname(process.execPath),'/usr/bin','/bin'].join(delimiter),VIF_TEST_PRIVATE:'hidden-in-parent'},
     input:messages.map((msg,i)=>JSON.stringify({jsonrpc:'2.0',id:i+1,...msg})+'\n').join(''),
-    timeout:18000,encoding:'utf8'
+    timeout:cliTimeout(18000),encoding:'utf8'
   })
   assert.ifError(result.error)
   assert.equal(result.status,0,result.stderr)

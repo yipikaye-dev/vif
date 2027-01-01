@@ -6,7 +6,7 @@ import {spawnSync} from 'node:child_process'
 import {appendFileSync,existsSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync} from 'node:fs'
 import {dirname,join} from 'node:path'
 import {tmpdir} from 'node:os'
-import {binary} from '../tests/mcp.mjs'
+import {binary, cliTimeout} from '../tests/mcp.mjs'
 import {Ledger,Monitor} from './live_ab.mjs'
 import {Watcher} from './live_watch.mjs'
 import {Captures,blockedWrite} from './write_capture.mjs'
@@ -177,7 +177,7 @@ test('the private CLI bridge pins argv, surfaces failures and declines arbitrary
   installCheck(bin)
   await withClones(f.cwd,({vif})=>{
     const run=args=>spawnSync(join(bin,'vif-run-check'),args,
-      {cwd:vif.cwd,env:{HOME:vif.root,PATH:dirname(process.execPath)+':/bin:/usr/bin'},encoding:'utf8',timeout:8000})
+      {cwd:vif.cwd,env:{HOME:vif.root,PATH:dirname(process.execPath)+':/bin:/usr/bin'},encoding:'utf8',timeout:cliTimeout(8000)})
     writeFileSync(join(vif.cwd,'bad.test.mjs'),'throw Error("intentional test")\n')
     const failed=run(['node','--test','bad.test.mjs'])
     assert.equal(failed.status,1)

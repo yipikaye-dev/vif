@@ -6,6 +6,7 @@ import {mkdtempSync,readdirSync,rmSync} from 'node:fs'
 import {createServer,get} from 'node:http'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
+import {cliTimeout} from './mcp.mjs'
 import {binary,mockProxy} from '../eval/proxy_fixture.mjs'
 
 function setup(t) {
@@ -14,7 +15,7 @@ function setup(t) {
   const env={HOME:home,PATH:process.env.PATH}
   const run=(args,extra={},fail=false)=>{
     const r=spawnSync(binary,['wrap',...args],{
-      env:{...env,...extra},timeout:10000,encoding:'utf8'})
+      env:{...env,...extra},timeout:cliTimeout(10000),encoding:'utf8'})
     assert.ifError(r.error)
     if(fail) {
       assert.notEqual(r.status,0,args.join(' '))

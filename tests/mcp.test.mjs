@@ -4,7 +4,13 @@ import {execFileSync} from 'node:child_process'
 import {mkdtempSync, writeFileSync, mkdirSync, renameSync, rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {binary, server} from './mcp.mjs'
+import {binary, cliTimeout, server} from './mcp.mjs'
+
+test('CLI watchdog allows cold sanitizer startup without shortening longer timeouts', () => {
+  const sanitized = process.env.VIF_TEST_SANITIZED === '1'
+  assert.equal(cliTimeout(5000), sanitized ? 25_000 : 5000)
+  assert.equal(cliTimeout(45_000), 45_000)
+})
 
 test('CLI and MCP report the CMake release version', async t => {
   const version=execFileSync('sh',['packaging/version.sh'],{encoding:'utf8'}).trim()

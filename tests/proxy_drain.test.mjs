@@ -8,6 +8,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {test} from 'node:test'
 import {setTimeout as delay} from 'node:timers/promises'
+import {cliTimeout} from './mcp.mjs'
 import {binary} from '../eval/proxy_fixture.mjs'
 
 async function fixture(t, flags=[]) {
@@ -135,7 +136,7 @@ test('SIGINT bounds a stalled upstream with --drain-ms', {timeout:12000},async t
 
 test('invalid --drain-ms is rejected before starting a listener',()=>{
   for (const value of ['-1','60001','1s','0.1']) {
-    const result=spawnSync(binary,['proxy','--drain-ms',value,'--no-blobs'],{encoding:'utf8',timeout:3000})
+    const result=spawnSync(binary,['proxy','--drain-ms',value,'--no-blobs'],{encoding:'utf8',timeout:cliTimeout(3000)})
     assert.equal(result.status,1)
     assert.match(result.stderr,/drain/)
   }

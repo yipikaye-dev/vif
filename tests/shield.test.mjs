@@ -4,6 +4,7 @@ import {mkdtempSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {test} from 'node:test'
+import {cliTimeout} from './mcp.mjs'
 import {binary,mockProxy,response} from '../eval/proxy_fixture.mjs'
 
 // Generated offline canaries only. Never use a working credential in a test.
@@ -11,7 +12,7 @@ const suffix='DUMMY0'.repeat(4)
 const key='sk-proj-'+suffix, other='sk-'+suffix
 const githubToken=(kind,value=suffix)=>[kind,value].join('_')
 const gh=githubToken('ghp')
-const shield=(input,...args)=>spawnSync(binary,['shield','test',...args],{input,encoding:'utf8',timeout:5000})
+const shield=(input,...args)=>spawnSync(binary,['shield','test',...args],{input,encoding:'utf8',timeout:cliTimeout(5000)})
 const path='/api/v1/responses'
 const user=content=>({role:'user',content})
 

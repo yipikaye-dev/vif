@@ -1,11 +1,11 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
-import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
+import {closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
-import {binary} from './mcp.mjs'
+import {binary, cliTimeout} from './mcp.mjs'
 
 const fixtures = fileURLToPath(new URL('./fixtures/filters/', import.meta.url))
 const starters = [
@@ -21,9 +21,19 @@ function sandbox(t) {
   t.after(() => rmSync(home, {recursive: true, force: true}))
   const env = {...process.env, HOME: home, PATH: home, VIF_PROJECT_FILTERS: '', VIF_LOG: '', VIF_ROUTE_BYPASS: ''}
   function invoke(args, input = '', status = 0, overrides = {}) {
-    const result = spawnSync(binary, args, {
-      cwd: home, env: {...env, ...overrides}, input, timeout: 5000
-    })
+    // The table is a complete snapshot. A scheduling gap in a pipe can
+    // otherwise trigger the intentional 200 ms live-stream passthrough.
+    const options = {cwd: home, env: {...env, ...overrides}, timeout: cliTimeout(5000)}
+    if (args[0] === 'filter' && input) {
+      const file = join(home, 'table.txt')
+      writeFileSync(file, input)
+      const fd = openSync(file, 'r')
+      t.after(() => closeSync(fd))
+      options.stdio = [fd, 'pipe', 'pipe']
+    } else {
+      options.input = input
+    }
+    const result = spawnSync(binary, args, options)
     assert.ifError(result.error)
     assert.equal(result.status, status, result.stderr.toString() || result.stdout.toString())
     return result
