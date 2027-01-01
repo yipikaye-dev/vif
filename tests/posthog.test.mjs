@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {execFile} from 'node:child_process'
 import {once} from 'node:events'
 import {existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync} from 'node:fs'
+import {rm} from 'node:fs/promises'
 import {createServer} from 'node:http'
 import {join} from 'node:path'
 import {test} from 'node:test'
@@ -66,11 +67,11 @@ async function collector(t,reply=(_req,res)=>res.end('{"status":1}')) {
   })
   server.listen(0,'127.0.0.1')
   await once(server,'listening')
-  t.after(()=>{
+  t.after(async()=>{
     server.closeAllConnections()
     server.close()
-    // A detached sender can still be closing its state files.
-    rmSync(cwd,{recursive:true,force:true,maxRetries:5,retryDelay:40})
+    // Re-scan the directory on ENOTEMPTY if a detached sender published a file.
+    await rm(cwd,{recursive:true,force:true,maxRetries:6,retryDelay:50})
   })
   const env={HOME:cwd,PATH:'/usr/bin:/bin',VIF_DAEMON_DIR:join(cwd,'.run'),VIF_DAEMON_IDLE:'2',
     VIF_POSTHOG_KEY:key,VIF_TELEMETRY_MODE:'full',VIF_TELEMETRY_ID:label,VIF_POSTHOG_HOST:'http://127.0.0.1:'+server.address().port}
@@ -267,8 +268,12 @@ test('CLI completes while capture is stalled and unavailable collectors never ch
   assert.equal(pending.destroyed,false,'CLI waited for telemetry timeout')
   pending.end('{"status":1}')
   c.server.close()
-  const offline=await c.run(['read',c.file],{VIF_NO_DAEMON:'1'})
+  const offline=await c.run(['read',c.file],{VIF_NO_DAEMON:'1',VIF_TELEMETRY_ID:undefined})
   assert.deepEqual(offline,{stdout:c.content,stderr:''})
+  // Identity is published after the detached worker finishes its state writes.
+  // Synchronize teardown here, outside the assertion on CLI responsiveness.
+  for(let i=0;i<250&&!existsSync(c.id);i++)await delay(20)
+  assert.ok(existsSync(c.id),'offline worker did not prepare its payload')
 })
 
 test('a stalled capture leaves the proxy free to serve the next request',async t=>{
