@@ -152,7 +152,7 @@ test('doctor reads actual binary metadata, pings a live worker and finds both pr
   assert.match(byName(check()).socket.detail,/Direct/)
 })
 
-async function localProxy(t,service='vif-proxy') {
+async function localProxy(t,service='vif-proxy',version) {
   let calls=0
   const server=createServer((req,res)=>{
     ++calls
@@ -160,7 +160,7 @@ async function localProxy(t,service='vif-proxy') {
     assert.equal(req.url,'/_vif/health')
     assert.equal(req.headers.authorization,undefined)
     assert.equal(req.headers['x-api-key'],undefined)
-    const body=JSON.stringify({service,ignored:'never_print'})
+    const body=JSON.stringify({service,version,ignored:'never_print'})
     res.writeHead(200,{'Content-Length':Buffer.byteLength(body)})
     res.end(body)
   })
@@ -194,6 +194,18 @@ test('doctor checks VIF_PROXY_URL via loopback and never echoes configuration se
   assert.throws(()=>run('doctor','--json'),e=>e.status===1 && !e.stdout.includes('never_print') &&
     byName(JSON.parse(e.stdout)).proxy.status==='FAIL')
   assert.equal(proxy.calls(),1)
+})
+
+test('doctor suggests an idle restart only for an older healthy proxy',async t=>{
+  const {options,env,run}=fixture(t)
+  const installed=run('--version').trim().split(' ')[1]
+  for (const version of ['0.0.1',installed,'100.0.0','1..2']) {
+    env.VIF_PROXY_URL=(await localProxy(t,'vif-proxy',version)).url
+    const check=await proxyCheck(options)
+    assert.equal(check.status,'PASS')
+    assert.equal(check.detail.includes('restart when idle'),version==='0.0.1')
+    if (version==='0.0.1') assert(check.detail.includes('installed '+installed))
+  }
 })
 
 test('doctor discovers a local Codex model provider, deduplicates ports, and falls back to Claude',async t=>{
@@ -315,6 +327,63 @@ const event=(overrides={})=>({tool:'code_query',op:'read',ts_ms:now,ok:true,elap
 const proxy=(overrides={})=>event({kind:'proxy',tool:'proxy',op:'compress',replaced:2,tool_outputs:3,
   cache_hits:1,cache_hit:true,truncated:true,...overrides})
 const write=(log,...rows)=>writeFileSync(log,rows.map(r=>JSON.stringify(r)+'\n').join(''))
+
+test('doctor reports the same estimated savings as stats with a separate byte reduction and no raw data',t=>{
+  const {log,stats,check,run}=fixture(t)
+  write(log,event({prompt:'never_print'}),proxy({tools_raw_bytes:2000,tools_sent_bytes:500,
+    output_shaper_mode:'terse',output_shaper_holdout:false,output_tokens:20}),
+    proxy({output_shaper_mode:'terse',output_shaper_holdout:true,output_tokens:50}))
+  chmodSync(log,0o600)
+  const {usage}=byName(check())
+  assert.equal(usage.status,'PASS')
+  assert.equal(usage.bytes,statSync(log).size)
+  assert.equal(usage.estimated_tokens_saved,stats().savings.combined_estimated_tokens)
+  assert.equal(usage.proxy_turns,2)
+  assert.equal(usage.byte_reduction_pct,66)
+  assert.match(run('doctor'),/855 tokens saved · 66\.0% fewer bytes · 2 proxy turns/)
+  assert.doesNotMatch(run('doctor','--json'),/never_print|\x1b/)
+  write(log,event({input_bytes:0,output_bytes:80}))
+  assert.equal(byName(check()).usage.byte_reduction_pct,undefined)
+  assert.match(run('doctor'),/20 extra tokens · 0 proxy turns/)
+  write(log,{prompt:'never_print'})
+  assert.equal(byName(check()).usage.estimated_tokens_saved,undefined)
+})
+
+test('doctor aligns labels and colors only terminal output unless NO_COLOR is set',t=>{
+  const {options,env,run}=fixture(t)
+  env.VIF_NO_DAEMON='1'
+  const plain=run('doctor')
+  assert.doesNotMatch(plain,/\x1b/)
+  const cols=plain.trimEnd().split('\n').map(line=>line.match(/^(PASS|INFO)  \S+ +/)[0].length)
+  assert.equal(new Set(cols).size,1)
+  if (!existsSync('/usr/bin/python3')) return
+  // Drain concurrently. A small terminal queue can fill before doctor exits.
+  const tty=()=>execFileSync('/usr/bin/python3',['-B','-c',`
+import os,pty,select,subprocess,sys
+m,s=pty.openpty()
+proc=subprocess.Popen(sys.argv[1:],stdout=s)
+# Darwin can discard unread bytes when the last slave closes. Keep ours
+# until the child has exited and the master has no more data to read.
+while True:
+    exited=proc.poll() is not None
+    if not select.select([m],[],[],0 if exited else .025)[0]:
+        if exited: break
+        continue
+    data=os.read(m,8192)
+    if not data: break
+    sys.stdout.buffer.write(data)
+os.close(s)
+os.close(m)
+sys.exit(proc.wait())
+`,
+    binary,'doctor'],options).replaceAll('\r\n','\n')
+  const colored=tty()
+  assert.match(colored,/\x1b\[32mPASS\x1b\[0m/)
+  assert.match(colored,/\x1b\[36mINFO\x1b\[0m/)
+  assert.equal(colored.replaceAll(/\x1b\[\d+m/g,''),plain)
+  env.NO_COLOR='1'
+  assert.equal(tty(),plain)
+})
 
 test('stats separates real reported tokens and cost from byte estimates, tracks drift and partial provider coverage', t=>{
   const {log,run,stats}=fixture(t)

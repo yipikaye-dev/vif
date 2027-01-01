@@ -5,8 +5,10 @@
 #include "ipc.h"
 #include "resident.hpp"
 #include "route.hpp"
+#include "usage.hpp"
 #include "wrap.hpp"
 #include <charconv>
+#include <cmath>
 #include <iostream>
 #include <sys/time.h>
 #ifdef __APPLE__
@@ -45,8 +47,19 @@ struct Report {
     int print(bool as_json) const {
         if (as_json) {
             std::cout << json().dump() << '\n';
-        } else for (const auto& c : checks) {
-            std::cout << c["status"].get<string>() << "  " << c["name"].get<string>() << "  " << c["detail"].get<string>();
+            return failed ? 1 : 0;
+        }
+        const bool color = isatty(STDOUT_FILENO) && !request::env("NO_COLOR");
+        size_t width = 0;
+        for (const auto& c : checks) width = std::max(width,c["name"].get_ref<const string&>().size());
+        for (const auto& c : checks) {
+            const auto& status = c["status"].get_ref<const string&>();
+            const auto& name = c["name"].get_ref<const string&>();
+            using usage::Frame;
+            if (color) std::cout << (status=="PASS" ? Frame::green : status=="INFO" ? Frame::cyan :
+                                     status=="WARN" ? Frame::yellow : Frame::red);
+            std::cout << status << (color ? "\033[0m" : "") << "  " << name << string(width-name.size()+2,' ')
+                      << c["detail"].get_ref<const string&>();
             if (c.contains("fix")) std::cout << "  → " << c["fix"].get<string>();
             if (c.contains("hint")) std::cout << "  · " << c["hint"].get<string>();
             std::cout << '\n';
@@ -440,7 +453,17 @@ void proxy_check(Report& r, const fs::path& home) {
         const auto health=proxy_health(port);
         if (health.empty()) return false;
         string detail="Healthy local vif proxy · "+source;
-        if (health.contains("version")) detail+=" · "+health["version"].get<string>();
+        if (health.contains("version")) {
+            const auto& version=health["version"].get_ref<const string&>();
+            try {
+                const bool older=version!=VIF_VERSION && !update::newer_than_current(version);
+                detail+=" · "+version;
+                if (older) detail+=" (installed " VIF_VERSION " · restart when idle)";
+            } catch (const std::runtime_error&) {
+                // A loopback service may return a malformed release marker.
+                detail+=" · version unknown";
+            }
+        }
         if (health.contains("active_streams") && health.contains("requests"))
             detail+=" · "+health["active_streams"].dump()+" active · "+health["requests"].dump()+" requests";
         r.add(Pass,"proxy",detail,"",{{"source",source},{"health",health}});
@@ -489,7 +512,35 @@ void proxy_check(Report& r, const fs::path& home) {
     else r.add(Info,"proxy","Optional proxy not configured","Set VIF_PROXY_URL=http://127.0.0.1:8787 if using vif proxy");
 }
 
-void storage(Report& r, const fs::path& home) {
+void usage_summary(const fs::path& log, string& detail, Json& fields) {
+    using usage::Stats;
+    usage::Tail<Stats> history;
+    Stats::Options opts;
+    opts.keep=0;
+    if (!history.refresh(log,false,4096,[&](Stats& s,const string& line){s.add(line,opts);},
+                         nullptr,64u<<20)) return;
+    const auto& s=history.state;
+    if (!s.calls && !s.proxy.calls) return;
+    const auto savings=s.savings();
+    const auto tokens=savings.combined();
+    fields["estimated_tokens_saved"]=tokens;
+    fields["proxy_turns"]=s.proxy.calls;
+    auto count=Stats::number(std::abs(tokens),0);
+    for (size_t pos=count.size(); pos>3; pos-=3) count.insert(pos-3,",");
+    detail="Est. "+count+(tokens<0 ? " extra tokens" : " tokens saved");
+    // Only measured byte layers have a raw denominator. The shaper compares
+    // provider-reported output tokens against a holdout, separately.
+    const double raw=double(s.input)+s.proxy.input+s.proxy.tools_raw;
+    if (raw) {
+        const double sent=double(s.output)+s.proxy.output+s.proxy.tools_sent;
+        const double pct=100.*(raw-sent)/raw;
+        fields["byte_reduction_pct"]=pct;
+        detail+=" · "+Stats::number(std::abs(pct),1)+(pct<0 ? "% more bytes" : "% fewer bytes");
+    }
+    detail+=" · "+to_string(s.proxy.calls)+(s.proxy.calls==1 ? " proxy turn" : " proxy turns");
+}
+
+void storage(Report& r, const fs::path& home, bool include_history) {
     uint64_t bytes=0;
     size_t files=0,dirs=0;
     bool unsafe=false;
@@ -513,7 +564,8 @@ void storage(Report& r, const fs::path& home) {
     }
     r.add(unsafe ? Warn : dirs ? Pass : Info,"blobs",
           unsafe ? "Unsafe or unreadable blob storage" : dirs ?
-          to_string(dirs)+" directories · "+to_string(files)+" files · "+to_string(bytes)+" B" : "No local blob directory yet",
+          to_string(dirs)+(dirs==1 ? " directory · " : " directories · ")+
+          to_string(files)+(files==1 ? " file · " : " files · ")+to_string(bytes)+" B" : "No local blob directory yet",
           unsafe ? "Use private blob directories (0700) and files (0600)" : "",
           {{"bytes",bytes},{"files",files},{"directories",dirs}});
     fs::path log=env("VIF_LOG");
@@ -529,10 +581,15 @@ void storage(Report& r, const fs::path& home) {
     if (!readable) r.add(Fail,"usage","Cannot read usage log","Set VIF_LOG to a readable regular file");
     else if (st.st_uid!=geteuid() || st.st_nlink!=1 || (st.st_mode&077))
         r.add(Warn,"usage","Unsafe usage log permissions","Use a private usage file you own (0600)");
-    else r.add(Pass,"usage","Readable usage log · "+to_string(st.st_size)+" B","",{{"bytes",st.st_size}});
+    else {
+        string detail="Readable usage log · "+to_string(st.st_size)+" B";
+        Json fields={{"bytes",st.st_size}};
+        if (include_history && st.st_size) usage_summary(log,detail,fields);
+        r.add(Pass,"usage",detail,"",std::move(fields));
+    }
 }
 
-Report inspect() {
+Report inspect(bool include_history) {
     Report r;
     char path[4096];
     if (!vif_image(path)) throw std::runtime_error("Cannot locate vifd");
@@ -553,7 +610,7 @@ Report inspect() {
     integration(r,home,true);
     integration(r,home,false);
     proxy_check(r,home);
-    storage(r,home);
+    storage(r,home,include_history);
     return r;
 }
 } // namespace
@@ -601,7 +658,8 @@ bool supports_proxy_handover(const fs::path& directory) {
     return engine.accepts(version,build);
 }
 
-Json doctor_report() { return inspect().json(); }
+// Bug reports aggregate their own date-bounded log snapshot.
+Json doctor_report() { return inspect(false).json(); }
 
 int doctor_cli(int argc, char** argv) {
     if (argc==3 && (string(argv[2])=="--help" || string(argv[2])=="-h")) {
@@ -609,6 +667,6 @@ int doctor_cli(int argc, char** argv) {
         return 0;
     }
     if (argc>3 || (argc==3 && string(argv[2])!="--json")) throw std::invalid_argument("Expected doctor [--json]");
-    return inspect().print(argc==3);
+    return inspect(true).print(argc==3);
 }
 } // namespace vif
