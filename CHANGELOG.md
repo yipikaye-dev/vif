@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.6
+
+- `vif init` now sets up Codex globally by default. Claude Code also defaults to global scope. Use `--project` to update or remove older project setups. Cursor stays project-only.
+- Interactive setup now offers the Bash hook by default. Type `n` to skip it. Scripts still require `--with-hook`.
+- Opt-in telemetry now reports new calls and estimated savings at most once every five minutes while active. `vif telemetry off` blocks remote events even with an exported capture key.
+
 ## 0.6.4
 
 - Managed proxies now reload a verified binary pair when idle after manual or automatic updates. The listener stays open and in-flight requests can finish without an upgrade deadline.

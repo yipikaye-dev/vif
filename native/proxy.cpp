@@ -222,7 +222,7 @@ class Transformer {
         size_t count=0;
         if (n.masked) for (auto& pair:*n.masked) count+=pair.second;
         auto saved=n.tools_raw_bytes>n.tools_sent_bytes?n.tools_raw_bytes-n.tools_sent_bytes:0;
-        telemetry::proxy(options.upstream,m,n.raw,n.sent,saved,n.held?"off":n.shaper,count,n.recalled_blobs);
+        telemetry::proxy(options.upstream,m,n.raw,n.sent,saved,n.shaper,n.held,count,n.recalled_blobs);
     }
     string scope;
 

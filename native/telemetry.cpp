@@ -101,6 +101,8 @@ struct Event {
                *host=nullptr, *shaper=nullptr, *error="none";
     uint64_t raw=0,out=0,tools=0,secrets=0,recalls=0;
     int code=0,status=0;
+    bool ok=true,held=false;
+    std::optional<uint64_t> measured_output;
     double ms=0,ratio=-1;
     const Json* summary=nullptr; // Borrowed only during serialization.
     void append(Json& batch,const string& id) const {
@@ -212,19 +214,24 @@ long post(const Config& cfg,const Jobs& jobs) noexcept {
     } catch(...) {return 0;}
 }
 
-// The worker claims today *before* delivery. Failed sends consume the day
-// so an offline machine never retries on every invocation. No CLI waits here.
+// Count each completed command/turn once, before expanding full-mode error
+// events. All checkpoint and network I/O stays on this background worker.
 void activity(Jobs jobs,View revision) {
     auto cfg=config();
     if (!cfg.ready() || revision.empty() || generation()!=revision) return;
+    HeartbeatDelta delta;
+    for (const auto& job:jobs) {
+        if (!job.command && !job.host) continue;
+        delta.add(job.host!=nullptr, job.ok?job.raw:0, job.out, job.ok?job.tools:0,
+                  job.measured_output,job.held);
+    }
+    auto summary=claim_heartbeat(delta,cfg,revision);
     if (cfg.mode!="full") jobs.clear();
-    Json summary;
-    if (claim_heartbeat()) {
-        summary=heartbeat_properties();
-        summary["build_id"]=VIF_BUILD_ID;
+    if (summary) {
+        (*summary)["build_id"]=VIF_BUILD_ID;
         Event e;
-        e.name="vif_active_day";
-        e.summary=&summary;
+        e.name="vif_heartbeat";
+        e.summary=&*summary;
         jobs.push_back(e);
     }
     if (!jobs.empty() && generation()==revision) post(cfg,jobs);
@@ -406,11 +413,14 @@ int receive(int argc,char** argv) noexcept {
 }
 
 void proxy(View upstream,const ProxyMetrics& m,uint64_t raw,uint64_t out,uint64_t tools,
-           View shaper,uint64_t secrets,uint64_t recalls) noexcept {
+           View shaper,bool held,uint64_t secrets,uint64_t recalls) noexcept {
     try {
         Event e;
         e.name="vif_proxy_turn";e.host=provider(upstream);
-        e.shaper=shaper=="terse"?"terse":shaper=="concise"?"concise":"off";
+        e.ok=m.ok;
+        e.held=held;
+        e.shaper=held?"off":shaper=="terse"?"terse":shaper=="concise"?"concise":"off";
+        if (m.ok && (shaper=="terse" || shaper=="concise")) e.measured_output=m.output_tokens;
         e.error=m.ok?"none":error_class(m.error_kind?m.error_kind:"proxy");
         e.raw=raw;e.out=out;e.tools=tools;e.ms=m.stream_ms.value_or(0);
         e.status=m.http_status;e.secrets=secrets;e.recalls=recalls;
@@ -446,7 +456,7 @@ int command(int argc,char** argv) {
         "vif telemetry on [--mode heartbeat|full] [--id LABEL] [--key KEY] [--host URL]\n"
         "                 [--auto-bugreport|--no-auto-bugreport]\n"
         "vif telemetry ping-install [--method curl|tarball|brew] [--dry-run]\n"
-        "Default off. Heartbeat sends at most once per UTC day. DO_NOT_TRACK=1 or VIF_NO_TELEMETRY=1 blocks all sends.";
+        "Default off. Heartbeat reports new activity at most once every five minutes by default. DO_NOT_TRACK=1 or VIF_NO_TELEMETRY=1 blocks all sends.";
     View op=argc>=3?argv[2]:"";
     if(op=="--help" || op=="-h"){std::cout<<help<<"\n";return 0;}
     if(op=="on" || op=="off") {
@@ -481,7 +491,7 @@ int command(int argc,char** argv) {
         const char* dir=request::env("XDG_CONFIG_HOME");
         const auto file=config_path().empty()?"unavailable":
             dir && *dir ? "$XDG_CONFIG_HOME/vif/telemetry.json":"~/.config/vif/telemetry.json";
-        auto day=last_heartbeat_utc();
+        auto last=last_heartbeat_utc();
         auto counters=reports::status();
         const char* state=request::env("XDG_STATE_HOME");
         auto directory=reports::directory().empty() ? "unavailable" :
@@ -490,7 +500,8 @@ int command(int argc,char** argv) {
             {"auto_reports_sent",counters.sent},{"auto_reports_suppressed",counters.suppressed},
             {"enabled",cfg.ready()},{"reason",cfg.ready()?"configured":cfg.reason},
             {"opted_out_reason",cfg.ready()?Json(nullptr):Json(cfg.reason)},{"mode",cfg.mode},
-            {"config_path",file},{"last_heartbeat_utc",day.empty()?Json(nullptr):Json(day)},
+            {"config_path",file},{"last_heartbeat_utc",last.empty()?Json(nullptr):Json(last)},
+            {"heartbeat_interval_seconds",heartbeat_interval_seconds()},
             {"identity",cfg.label.empty()?"anonymous":"label"},
             {"destination",!cfg.ready()?"disabled":cfg.host=="https://us.i.posthog.com"?"us":
             cfg.host=="https://eu.i.posthog.com"?"eu":"custom"}};

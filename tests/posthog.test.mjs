@@ -20,7 +20,7 @@ const fields={
   vif_proxy_turn:['provider_host_kind','duration_ms','raw_bytes','out_bytes','saved_bytes','pruned_tools_bytes',
     'cache_read_ratio','output_shaper_mode','secret_redactions','recall_count','http_status','error_class'],
   vif_error:['component','error_class','exit_code','http_status'],
-  vif_active_day:['build_id','cli_calls_24h','proxy_calls_24h','saved_bytes_24h','codex_hook_installed','claude_hook_installed'],
+  vif_heartbeat:['build_id','cli_calls_delta','proxy_calls_delta','saved_bytes_delta','tokens_saved_delta','codex_hook_installed','claude_hook_installed'],
   vif_telemetry_test:[]
 }
 function verify({method,url,headers,body}) {
@@ -62,7 +62,7 @@ async function collector(t,reply=(_req,res)=>res.end('{"status":1}')) {
     for await(const chunk of req)data.push(chunk)
     const body=JSON.parse(Buffer.concat(data).toString())
     captures.push({method:req.method,url:req.url,headers:req.headers,body})
-    if(body.batch.every(r=>r.event==='vif_active_day'))res.end('{"status":1}')
+    if(body.batch.every(r=>r.event==='vif_heartbeat'))res.end('{"status":1}')
     else reply(req,res)
   })
   server.listen(0,'127.0.0.1')
@@ -88,7 +88,7 @@ async function collector(t,reply=(_req,res)=>res.end('{"status":1}')) {
   }
   async function events(count) {
     for(let i=0;i<250;i++){
-      const all=captures.flatMap(verify).filter(r=>r.event!=='vif_active_day')
+      const all=captures.flatMap(verify).filter(r=>r.event!=='vif_heartbeat')
       if(all.length>=count)return all
       await delay(20)
     }

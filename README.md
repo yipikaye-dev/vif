@@ -2,7 +2,7 @@
 
 **Give your coding agent the failing line, its callers and the relevant tests in fewer tokens.**
 
-Vif 0.6.4 is a native CLI for macOS and Linux. Use it directly from Codex, Claude Code or Cursor. The optional local proxy trims repeated tool results before they reach your model.
+Vif 0.6.6 is a native CLI for macOS and Linux. Use it directly from Codex, Claude Code or Cursor. The optional local proxy trims repeated tool results before they reach your model.
 
 [Install](#install) · [Quick start](#quick-start) · [Docs](https://vif.yipikaye.dev/docs) · [Command reference](docs/queries.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
 
@@ -42,15 +42,17 @@ urllib.error.HTTPError: HTTP Error 429: Too Many Requests
 
 ## Quick start
 
-Run one command in your project, then start a new agent session.
+Choose your agent, then start a new session. Codex and Claude Code use personal instructions across projects by default. Run the Cursor command in your project.
 
 | Agent | Command | Instructions |
 | --- | --- | --- |
-| Codex | `vif init --codex` | `AGENTS.md` |
-| Claude Code | `vif init --claude` | `CLAUDE.md` |
+| Codex | `vif init` | `~/.codex/AGENTS.md` |
+| Claude Code | `vif init --claude` | `~/.claude/CLAUDE.md` |
 | Cursor | `vif init --cursor` | `.cursor/rules/vif.mdc` |
 
-Each command adds a small block to your instructions. Use `--dry-run` to preview the edit and `--uninstall` to remove it. [Shell hooks](docs/queries.md#optional-bash-router) require a separate opt-in.
+Use `--dry-run` to preview changes. Add `--project` to configure Codex or Claude Code for one checkout. To remove an older project setup, run `vif init --project --uninstall` with the same agent flag.
+
+For Codex and Claude Code, [`vif init --interactive`](docs/queries.md#agent-setup) offers global scope and the optional Bash hook. Press Enter at each prompt to accept. Type `n` to skip the hook. Scripted installs require `--with-hook` to include it.
 
 ### Try it in this checkout
 
@@ -85,6 +87,8 @@ The second command starts a loopback proxy. Configure the client’s [provider b
 The example keeps tool results in memory. Without `--no-blobs`, the proxy saves pruned originals locally in plaintext for 24 hours by default. This enables `vif blob` and [follow-up recall](docs/queries.md#follow-up-recall). Masking is best effort. Read the [privacy and security guide](SECURITY.md) before using sensitive data.
 
 Set `VIF_LOG` to a private log file and inspect it with `vif stats --watch`. From a source checkout, `node eval/live_ab.mjs --ui` starts a [local dashboard](eval/README.md) in view-only mode. Optional model replays spend tokens.
+
+[Remote telemetry](docs/queries.md#diagnostics-and-opt-in-telemetry) is off by default. If enabled, heartbeat mode reports new activity at most once every five minutes. Check settings with `vif telemetry status` or opt out with `vif telemetry off`.
 
 ![Local dashboard comparing tool timings, output sizes and full coding sessions](docs/dashboard.png)
 

@@ -99,9 +99,9 @@ int open_store(string path, bool create) {
     return dir.release();
 }
 
-void lock_store(int dir, bool writing) {
-    for (int i=0; flock(dir,(writing ? LOCK_EX : LOCK_SH)|LOCK_NB); ++i) {
-        require(i<200 && (errno==EWOULDBLOCK || errno==EINTR));
+void lock_store(int fd, bool writing, unsigned retries) {
+    for (unsigned i=0; flock(fd,(writing ? LOCK_EX : LOCK_SH)|LOCK_NB); ++i) {
+        require(i<retries && (errno==EWOULDBLOCK || errno==EINTR));
         usleep(1000);
     }
 }

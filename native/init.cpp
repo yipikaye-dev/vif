@@ -39,11 +39,12 @@ string ask(const string& prompt) {
     return answer;
 }
 
-bool confirm(const string& prompt) {
+bool confirm(const string& prompt, bool default_yes = false) {
     for (;;) {
-        auto answer = ask(prompt + " [y/N]");
+        auto answer = ask(prompt + (default_yes ? " [Y/n]" : " [y/N]"));
+        if (answer.empty()) return default_yes;
         if (answer == "y" || answer == "yes") return true;
-        if (answer.empty() || answer == "n" || answer == "no") return false;
+        if (answer == "n" || answer == "no") return false;
     }
 }
 
@@ -84,11 +85,11 @@ void choose_setup(string& agent, string& scope, bool& hook, bool remove) {
     }
     if (agent == "cursor") return;
     while (scope.empty()) {
-        auto choice = ask("Scope (project/global) [project]");
-        if (choice.empty() || choice == "project") scope = "project";
-        if (choice == "global") scope = choice;
+        auto choice = ask("Scope (global/project) [global]");
+        if (choice.empty()) break;
+        if (choice == "global" || choice == "project") scope = choice;
     }
-    if (!hook) hook = confirm(action + " the optional Bash PreToolUse hook for vif route?");
+    if (!hook) hook = confirm(action + " the optional Bash PreToolUse hook for vif route?", !remove);
 }
 
 // Keep path traversal descriptor-relative, including newly created parents.
@@ -284,9 +285,11 @@ int init_cli(int argc, char** argv) {
         const string arg = argv[i];
         if (arg == "--help" || arg == "-h") {
             std::cout << "vif init [--interactive] [--codex|--claude|--cursor] [--global|--project] [--with-hook] [--dry-run] [--uninstall]\n"
-                         "Defaults to this directory and Codex. Cursor supports project instructions only.\n"
+                         "Defaults to Codex. Codex and Claude Code default to --global. Use --project for this directory.\n"
+                         "Cursor supports project instructions only.\n"
                          "Use --interactive in a terminal to choose an agent, review edits and confirm.\n"
-                         "Use --with-hook to also install or remove the optional Bash PreToolUse hook.\n";
+                         "Interactive setup suggests installing the optional Bash PreToolUse hook by default.\n"
+                         "For scripted setup, use --with-hook to also install or remove the hook.\n";
             return 0;
         }
         if (agent.empty() && (arg == "--codex" || arg == "--claude" || arg == "--cursor")) agent = arg.substr(2);
@@ -299,6 +302,7 @@ int init_cli(int argc, char** argv) {
     }
     if (interactive) choose_setup(agent, scope, hook, remove);
     if (agent.empty()) agent = "codex";
+    if (scope.empty()) scope = agent == "cursor" ? "project" : "global";
     const bool global = scope == "global", cursor = agent == "cursor", claude = agent == "claude";
     if (cursor && (global || hook)) throw runtime_error("Cursor supports project instructions only");
     const char* home = std::getenv("HOME");

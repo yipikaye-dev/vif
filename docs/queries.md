@@ -1,8 +1,8 @@
-# vif v0.6.4 query guide
+# vif v0.6.6 query guide
 
 [Install and connect vif](../README.md) · [Source and logs](#from-source-to-logs) · [Web](#from-web-pages-to-fields) · [Builds and tests](#optional-build-and-test-checks) · [Usage statistics](#local-usage-statistics) · [Output limits](#output-limits)
 
-The examples use a local build from the repository root. For an installed binary, substitute `"$HOME/.local/bin/vif"` for `./build/vif`. Check that `vif --version` prints `vif 0.6.4`. Use `vif schema` to inspect both read-only tool definitions.
+The examples use a local build from the repository root. For an installed binary, substitute `"$HOME/.local/bin/vif"` for `./build/vif`. Check that `vif --version` prints `vif 0.6.6`. Use `vif schema` to inspect both read-only tool definitions.
 
 ## Manual updates
 
@@ -35,9 +35,9 @@ Vif stores settings in `$XDG_CONFIG_HOME/vif/update.json` (default `~/.config/vi
 
 ## Agent setup
 
-In a terminal, `vif init --interactive` suggests agents detected in your project or home directory and asks about instructions and hooks. Add `--dry-run` to preview the changes or `--uninstall` to remove the same setup. In scripts, use the explicit flags below.
+`vif init` defaults to `--codex --global`. Claude Code also defaults to global scope. Add `--project` to configure only the current directory. Cursor always uses project instructions.
 
-Run `vif init` in the directory where you want project instructions. It defaults to `--codex --project`. The four lines between `<!-- BEGIN vif -->` and `<!-- END vif -->` recommend batching several files or ranges with `vif read` and keeping single reads with `cat`, `head` or `sed`. Run it again to update just that block.
+In a terminal, `vif init --interactive` suggests a detected agent. For Codex and Claude Code, Enter accepts global scope. At the install hook prompt `[Y/n]`, press Enter to include the [Bash router](#optional-bash-router) or type `n` or `no` to skip it. Check the proposed changes, then type `y` to apply them. Interactive removal keeps the hook unless you confirm its removal.
 
 | Agent | Project | Global |
 | --- | --- | --- |
@@ -45,17 +45,16 @@ Run `vif init` in the directory where you want project instructions. It defaults
 | `--claude` | `CLAUDE.md` | `~/.claude/CLAUDE.md` |
 | `--cursor` | `.cursor/rules/vif.mdc` | Project only |
 
+To preview and install the Codex hook in one trusted project, run these commands from its root.
+
 ```sh
-vif init --dry-run
-vif init
-vif init --claude --global
-vif init --cursor
-vif init --codex --with-hook --dry-run
-vif init --codex --with-hook
-vif init --codex --with-hook --uninstall
+vif init --codex --project --with-hook --dry-run
+vif init --codex --project --with-hook
 ```
 
-`--dry-run` previews the managed changes without writing files. `--uninstall` removes the instruction block. Include `--with-hook` on install or removal to also manage the optional [Bash router](#optional-bash-router). Cursor supports instructions only. New Cursor rules use `alwaysApply: true`.
+`--dry-run` previews changes without writing files. Rerun setup to update only the four lines between `<!-- BEGIN vif -->` and `<!-- END vif -->`. New Cursor rules use `alwaysApply: true`.
+
+To remove instructions, repeat the original agent and scope with `--uninstall`. Include `--project` for project setups created before 0.6.6. Scripted commands manage the hook only with `--with-hook`. For example, undo the project install above with `vif init --codex --project --with-hook --uninstall`.
 
 For a trusted project, `--with-hook` merges a Bash `PreToolUse` command into [Codex hooks](https://developers.openai.com/codex/hooks/) at `.codex/hooks.json` or [Claude Code settings](https://code.claude.com/docs/en/settings) at `.claude/settings.local.json`. Global hooks use `~/.codex/hooks.json` or `~/.claude/settings.json`. Changed JSON files are reformatted with two-space indentation. Existing settings and other hooks are preserved. Review and trust the hook in the agent. The hook uses the resolved executable path, so rerun setup after moving the binary. Keep `vif` on the agent's `PATH` for commands the hook proposes.
 
@@ -596,14 +595,25 @@ vif telemetry ping-install --method tarball --dry-run
 **Consent and precedence**
 
 1. `DO_NOT_TRACK=1` or `VIF_NO_TELEMETRY=1` blocks every remote event, including explicit tests and automatic reports. Local snapshots remain a separate choice.
-2. `VIF_POSTHOG_KEY`, `VIF_POSTHOG_HOST`, `VIF_TELEMETRY_ID`, `VIF_TELEMETRY_MODE` and `VIF_AUTO_BUGREPORT` override the saved settings. An explicit capture key enables remote reporting even after a file opt-out. An empty key disables it.
-3. `vif telemetry off` disables the saved setting and retains the remaining fields for later use. Unset any exported key as well. Running services see file changes on subsequent jobs. Restart them to change their environment.
+2. `vif telemetry off` blocks remote reporting even with an exported key. It retains the other settings. Run `vif telemetry on` to opt back in.
+3. Otherwise, `VIF_POSTHOG_KEY`, `VIF_POSTHOG_HOST`, `VIF_TELEMETRY_ID`, `VIF_TELEMETRY_MODE` and `VIF_AUTO_BUGREPORT` override saved values. A valid capture key can enable reporting without a settings file. An empty key disables it. Running services read file changes on subsequent jobs. Restart them to change their environment.
 
 **Heartbeat mode** is the default when enabled. The installer can run `vif telemetry ping-install --method curl` once after consent. Use `tarball` (default) or `brew` for other methods. Each invocation schedules one silent, best-effort `vif_install` with method, mode and automatic-report setting. Add `--dry-run` to inspect the event without sending it. Installation and activity events include version, build ID, OS, architecture and pseudonymous ID.
 
-The first eligible CLI query, check, filter or proxy request each UTC day can trigger `vif_active_day`. This includes only the common fields above, two hook-presence flags and the preceding 24 hours of recorded CLI calls, proxy calls and estimated bytes saved. Counts use the active local usage log (`VIF_LOG` or the default stats file). They can be zero without logging. Byte savings compare total input to output and do not measure billed tokens. The worker reserves the date in `$XDG_STATE_HOME/vif/last-heartbeat` or `~/.local/state/vif/last-heartbeat` before sending, shared across processes. `last_heartbeat_utc` records an attempt even when offline. There are no retries that day.
+The first eligible CLI or proxy call after opt-in can trigger `vif_heartbeat`. Vif then accumulates new activity until the first eligible call at least five minutes after the last attempt. It never scans past usage or sends on an idle timer. Each event adds two hook flags (`codex_hook_installed`, `claude_hook_installed`) and four counters to the common fields.
 
-`status` is offline. `vif telemetry test --dry-run` previews a [PostHog batch](https://posthog.com/docs/api/capture) with the key hidden. `vif telemetry test` explicitly sends a test event and waits for the HTTP result. Automatic failure reports are a separate opt-in in either mode.
+| Field | New activity since the last attempt |
+| --- | --- |
+| `cli_calls_delta` | CLI calls |
+| `proxy_calls_delta` | Proxy requests |
+| `saved_bytes_delta` | Bytes saved on CLI output, proxy tool results and tool schemas |
+| `tokens_saved_delta` | Saved bytes divided by four, rounded down, plus estimated output savings |
+
+If the interval includes both shaped and holdout responses with measured output, Vif adds `floor(max(0, holdout mean − shaped mean) × shaped response count)` tokens. The estimate can include repeated context and does not establish billing savings.
+
+Workers share a locked checkpoint at `$XDG_STATE_HOME/vif/heartbeat-state.json` (default `~/.local/state/vif/heartbeat-state.json`). They update it before sending and never retry a failed delivery. Tests can override the 300-second default with `VIF_HEARTBEAT_INTERVAL_SECONDS`.
+
+`vif telemetry status` shows `heartbeat_interval_seconds` and `last_heartbeat_utc` (last attempt in ISO 8601 or null) offline. `vif telemetry test --dry-run` previews a [PostHog batch](https://posthog.com/docs/api/capture) with the key hidden. `vif telemetry test` explicitly sends a test event and waits for the HTTP result. Automatic failure reports are a separate opt-in in either mode.
 
 **Full mode** adds these events for detailed diagnostics.
 
@@ -611,7 +621,7 @@ The first eligible CLI query, check, filter or proxy request each UTC day can tr
 - `vif_proxy_turn` measures tool output, schema bytes saved, cache ratio when available, upstream duration, provider category, response status, shaping, recall and masking counts.
 - `vif_error` records component, failure category and numeric status. Free-form text and URLs are excluded.
 
-Delivery is best effort. A full queue, inaccessible daemon or offline collector can drop events. No event backlog is stored on disk. Standalone MCP calls, SDK and shell socket sessions, and fast reads in the Codex sandbox are outside this coverage. Use the local usage log for a separate record. [Privacy details](../SECURITY.md#diagnostics-and-optional-reporting)
+Delivery is best effort. A full queue, inaccessible daemon or offline collector can drop events. Only aggregate counters and checkpoint metadata persist between heartbeat attempts. Standalone MCP calls, SDK and shell socket sessions, and fast reads in the Codex sandbox are outside this coverage. Use the local usage log for a separate record. [Privacy details](../SECURITY.md#diagnostics-and-optional-reporting)
 
 ### Automatic failure reports
 

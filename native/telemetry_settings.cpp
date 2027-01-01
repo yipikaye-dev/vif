@@ -89,8 +89,8 @@ Config decode(const Json& doc,bool overlay) {
     }
     if (!valid(c)) throw std::invalid_argument("Invalid telemetry key, mode, label or endpoint");
     const char* key=overlay?request::env("VIF_POSTHOG_KEY"):nullptr;
-    if (key && !*key) c.reason="no_key";
-    else if (!key && !doc.value("enabled",false)) c.reason=doc.contains("enabled")?"config_disabled":"no_key";
+    if (!doc.value("enabled",true)) c.reason="config_disabled";
+    else if (key && !*key) c.reason="no_key";
     else if (!c.key.empty()) c.reason=nullptr;
     return c;
 }
@@ -148,7 +148,6 @@ void configure(int argc,char** argv) {
     std::cout<<"Telemetry "<<(c.ready()?"enabled":"disabled");
     if (c.ready()) std::cout<<" ("<<c.mode<<")";
     if (on && !c.ready()) std::cout<<" ("<<c.reason<<")";
-    if (!on && c.ready()) std::cout<<". Unset VIF_POSTHOG_KEY or set VIF_NO_TELEMETRY=1 to override the environment";
     std::cout<<'\n';
 }
 } // namespace vif::telemetry
