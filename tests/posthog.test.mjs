@@ -69,7 +69,8 @@ async function collector(t,reply=(_req,res)=>res.end('{"status":1}')) {
   t.after(()=>{
     server.closeAllConnections()
     server.close()
-    rmSync(cwd,{recursive:true,force:true})
+    // A detached sender can still be closing its state files.
+    rmSync(cwd,{recursive:true,force:true,maxRetries:5,retryDelay:40})
   })
   const env={HOME:cwd,PATH:'/usr/bin:/bin',VIF_DAEMON_DIR:join(cwd,'.run'),VIF_DAEMON_IDLE:'2',
     VIF_POSTHOG_KEY:key,VIF_TELEMETRY_MODE:'full',VIF_TELEMETRY_ID:label,VIF_POSTHOG_HOST:'http://127.0.0.1:'+server.address().port}

@@ -70,7 +70,9 @@ static inline void vif_log_row(int dir, const char *name, uint64_t cap,
                                const char *line, size_t len) {
     for (unsigned retry = 0; flock(dir, LOCK_EX | LOCK_NB); ++retry) {
         if (retry >= 128 || (errno != EWOULDBLOCK && errno != EINTR)) return;
-        usleep(500);
+        // Slow rotations can hold the lock while other writers are scheduled.
+        // Back off after 8 ms, with a bounded total sleep of 232 ms.
+        usleep(retry < 16 ? 500 : 2000);
     }
     struct stat st;
     int fd = vif_open_log(dir, name, &st);

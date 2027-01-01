@@ -78,11 +78,13 @@ test('health reports only live proxy metadata, ignores probes and agrees with do
     ['PASS',1,1,baseline.build_id])
   upstream.end('data: [DONE]\n\n')
   await once(res,'end')
-  let final
-  for (let i=0;i<100;++i) {
+  // EOF precedes request accounting. Bound by elapsed time and back off so
+  // repeated probes do not contend with the worker finishing the request.
+  const deadline=performance.now()+3000
+  let final=await p.health()
+  for (let ms=5;final.active_streams && performance.now()<deadline;ms=Math.min(ms*2,100)) {
+    await delay(ms)
     final=await p.health()
-    if (!final.active_streams) break
-    await delay(5)
   }
   assert.deepEqual([final.requests,final.active_streams],[1,0])
 })

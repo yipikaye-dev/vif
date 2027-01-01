@@ -20,9 +20,12 @@ function fixture(t) {
   // Deliberately do not inherit VIF_NO_DAEMON, VIF_LOG or VIF_DAEMON_TRACE.
   // A copied launcher has neither a sibling engine nor a pre-existing socket.
   const env={PATH:'/usr/bin:/bin',VIF_DAEMON_DIR:join(base,'.run'),VIF_DAEMON_IDLE:'1'}
+  // Invalid text can fall back through a cold daemon and the standalone
+  // engine. Each process initializes its own sanitizer runtime.
+  const timeout=process.env.VIF_TEST_SANITIZED==='1'?25000:8000
   function compare(args,{fast=false,status=0,extra={},cwd=root}={}) {
     function run(exe,overrides={}) {
-      const r=spawnSync(exe,args,{cwd,env:{...env,...extra,...overrides},timeout:8000})
+      const r=spawnSync(exe,args,{cwd,env:{...env,...extra,...overrides},timeout})
       assert.ifError(r.error)
       assert.equal(r.status,status,exe+' '+args.join(' ')+': '+r.stderr)
       return {out:r.stdout,err:r.stderr}

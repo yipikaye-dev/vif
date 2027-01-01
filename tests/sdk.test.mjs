@@ -155,7 +155,7 @@ from vif_client import VifClient
 cwd, filename = sys.argv[2:]
 def direct(*args):
     p = subprocess.run([os.environ['SDK_BIN'], *args], cwd=cwd, capture_output=True,
-                       env=dict(os.environ, VIF_NO_DAEMON='1'))
+                       env=dict(os.environ, VIF_NO_DAEMON='1'), timeout=5)
     return dict(status=p.returncode, stdout=p.stdout, stderr=p.stderr)
 with VifClient() as client:
     assert client.read(filename, cwd=cwd) == direct('read', filename)
@@ -180,8 +180,11 @@ with VifClient() as client:
         del os.environ[key]
 assert client._socket is None
 `
+  // Ten reference CLI calls plus four discovery/fallback launches run serially.
+  // Bound each reference above, but allow for repeated sanitizer initialization.
+  const timeout = process.env.VIF_TEST_SANITIZED==='1' ? 45000 : 10000
   const p = spawnSync('python3', ['-B', '-c', script, resolve('sdk/python'), cwd, unusual],
-    {cwd:root, encoding:'utf8', timeout:10000})
+    {cwd:root, encoding:'utf8', timeout})
   assert.ifError(p.error)
   assert.equal(p.status, 0, p.stderr)
   assert.deepEqual(launches(), ['daemon', 'daemon', 'read', 'read'])
