@@ -278,7 +278,7 @@ Json status() {
 void worker() noexcept try { check(Options{}); } catch (...) {}
 
 void schedule() noexcept try {
-    if (geteuid()!=getuid() || getegid()!=getgid() || std::getenv("CODEX_SANDBOX")) return;
+    if (geteuid()!=getuid() || getegid()!=getgid() || std::getenv("CODEX_SANDBOX") || vif_network_disabled()) return;
     Options o;
     if (!o.reason.empty() || o.state.empty() || (!o.force &&
         (o.config.empty() || access((o.config+"/"+config_file).c_str(),F_OK)))) return;

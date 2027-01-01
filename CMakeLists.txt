@@ -151,7 +151,7 @@ file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/include/vif_filters.inc" CONTENT "${vi
 
 add_executable(vifd main.cpp native/daemon.cpp native/auto_report.cpp native/report_store.cpp native/bugreport.cpp native/telemetry.cpp
                    native/update.cpp native/update_archive.cpp native/auto_update.cpp
-                   native/telemetry_store.cpp native/telemetry_settings.cpp native/heartbeat.cpp native/execute.cpp native/check.cpp native/route.cpp native/proxy.cpp native/init.cpp
+                   native/telemetry_store.cpp native/telemetry_settings.cpp native/heartbeat.cpp native/codex_telemetry.cpp native/execute.cpp native/check.cpp native/route.cpp native/proxy.cpp native/init.cpp
                    native/wrap.cpp native/blob.cpp native/doctor.cpp native/demo.cpp native/service.cpp native/filter.cpp native/filter_registry.cpp
                    native/filter_toml.cpp native/filter_rules.cpp native/shield.cpp native/discover.cpp
                    web/proxy_http.cpp web/web.cpp web/lexbor/attributes.cpp

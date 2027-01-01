@@ -641,7 +641,32 @@ Workers share a locked checkpoint at `$XDG_STATE_HOME/vif/heartbeat-state.json` 
 - `vif_proxy_turn` measures tool output, schema bytes saved, cache ratio when available, upstream duration, provider category, response status, shaping, recall and masking counts.
 - `vif_error` records component, failure category and numeric status. Free-form text and URLs are excluded.
 
-Delivery is best effort. A full queue, inaccessible daemon or offline collector can drop events. Only aggregate counters and checkpoint metadata persist between heartbeat attempts. Standalone MCP calls, SDK and shell socket sessions, and fast reads in the Codex sandbox are outside this coverage. Use the local usage log for a separate record. [Privacy details](../SECURITY.md#diagnostics-and-optional-reporting)
+Delivery is best effort. A full queue, inaccessible daemon or offline collector can drop events. Only aggregate counters and checkpoint metadata persist between heartbeat attempts. Standalone MCP calls, SDK and shell socket sessions are outside this coverage. Use the local usage log for a separate record. [Privacy details](../SECURITY.md#diagnostics-and-optional-reporting)
+
+### Codex Desktop
+
+Use Vif as usual in Codex Desktop. When reporting is enabled and the tool shell exposes a session and tool-call ID, Vif runs the measured command in its own engine. With network access, it updates the existing heartbeat window before returning. A due request uses the regular one-second HTTP timeout. Full mode keeps its usual per-call diagnostics. No special launch command, proxy or provider change is needed.
+
+When Codex disables shell networking, Vif can contribute counts through trusted [Codex hooks](https://developers.openai.com/codex/hooks/). With saved heartbeat reporting enabled, global Codex setup with `--with-hook` includes two passive Bash handlers alongside routing. Review the proposed setup with `vif init --codex --global --with-hook --dry-run`. Trust the handlers in Codex only for environments where you want host reporting. Project-only setup leaves these handlers out. The same global setup with `--uninstall` removes the managed hooks and instructions.
+
+The passive `PreToolUse` handler prepares a private counter. Only offline Vif commands from that tool can add to it. The matching `PostToolUse` handler takes the total once and rechecks reporting settings before applying the normal five-minute throttle. The handlers never change commands or permissions. They require shared access to the same temporary directory and saved settings, with no collector, key, ID or mode overrides. Missing trust, inaccessible storage, an interrupted tool or unavailable IDs can leave activity unreported. Keep sandbox permissions intact.
+
+Only Vif commands contribute estimates. Chat messages, native Codex tools, model usage and billing are outside these counts. Neither handler sends hook input, output or Codex identifiers.
+
+### Codex CLI sessions
+
+For an explicit CLI session that collects Vif counts until exit, run the following from a regular terminal with both `vif` and `codex` on PATH. Use only for trusted projects.
+
+```sh
+vif telemetry status
+vif telemetry codex --
+```
+
+This starts interactive Codex. For a single task use `vif telemetry codex -- exec 'Use vif search TODO README.md and report the matches'`. Arguments after `--` go directly to Codex. Normal model usage charges may apply. The launcher requires saved, enabled heartbeat settings and no exported `VIF_POSTHOG_KEY`. It leaves agent settings, sandbox permissions and provider URLs unchanged.
+
+Vif uses its standalone engine in this session. Each measured Vif CLI call adds one count. Only successful calls contribute positive input minus output bytes. On exit, the host adds those totals to its normal heartbeat window. If a heartbeat was just sent, the totals wait for eligible activity after the interval. There is no periodic upload during the session. Savings are estimates for Vif commands only. Codex chat, native tools, other sessions and the desktop app are outside this measurement.
+
+If no calls were recorded, check that the shell uses the same Vif version, inherits `VIF_CODEX_SESSION`, can read the same saved settings and can write the session directory under `$TMPDIR` (default `/tmp`). A restricted profile may block any of these. Keep its permissions intact. A failed measurement leaves the command's output and exit code intact.
 
 ### Automatic failure reports
 

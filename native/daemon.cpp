@@ -197,7 +197,8 @@ int daemon_cli(int argc,char** argv) {
     sockaddr_un addr;
     const char* bypass=std::getenv("VIF_NO_DAEMON");
     bool ok=getuid()==geteuid() && getgid()==getegid() &&
-        (op=="path" || (!std::getenv("CODEX_SANDBOX") && !(bypass && !strcmp(bypass,"1")))) &&
+        (op=="path" || (!std::getenv("CODEX_SANDBOX") && !vif_network_disabled() &&
+                        !(shell && vif_codex_tool()) && !(bypass && !strcmp(bypass,"1")))) &&
         vif_image(image) && vif_endpoint(&addr,image) && !strpbrk(addr.sun_path,"\r\n");
     if (ok && op!="path") {
         File connection{dial(&addr)};

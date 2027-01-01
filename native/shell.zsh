@@ -72,7 +72,9 @@ function vif {
     stats) (( ! ${argv[(I)--watch]} )) || { command vif "$@"; return } ;;
     *) command vif "$@"; return ;;
   esac
-  if [[ ${VIF_NO_DAEMON-} == 1 || ${+CODEX_SANDBOX} == 1 || -z ${_VIF_SOCKET-} ||
+  if [[ ${VIF_NO_DAEMON-} == 1 || ${+CODEX_SANDBOX} == 1 || ${CODEX_SANDBOX_NETWORK_DISABLED-} == 1 ||
+        ( -n ${CODEX_TOOL_CALL_ID-} && ( -n ${CODEX_SESSION_ID-} || -n ${CODEX_THREAD_ID-} ) ) ||
+        -z ${_VIF_SOCKET-} ||
         -p /dev/fd/0 || -S /dev/fd/0 ]] || ! zmodload zsh/net/socket zsh/system 2>/dev/null; then
     command vif "$@"; return
   fi

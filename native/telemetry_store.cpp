@@ -77,12 +77,29 @@ int open_store(string path, bool create) {
     fs::path parts=fs::path(path).relative_path();
     require(!parts.empty());
     for (const auto& part : parts) require(part!=".." && part!="." && !part.empty());
-    int fd=open("/",flags);
+    // A sandbox may permit traversal to an approved store without allowing
+    // directory listings of its ancestors. Keep every ownership and link
+    // check, and still require a readable handle for the store itself.
+    auto open_dir=[](int parent,const char* name,bool ancestor) {
+        int fd=openat(parent,name,flags);
+#if defined(O_SEARCH) || defined(O_PATH)
+        if (ancestor && fd<0 && (errno==EACCES || errno==EPERM)) {
+#ifdef O_SEARCH
+            fd=openat(parent,name,flags|O_SEARCH);
+#else
+            fd=openat(parent,name,flags|O_PATH);
+#endif
+        }
+#endif
+        return fd;
+    };
+    int fd=open_dir(AT_FDCWD,"/",true);
     require(fd>=0);
     struct stat st{};
-    for (const auto& part : parts) {
+    for (auto it=parts.begin();it!=parts.end();++it) {
+        const auto& part=*it;
         Descriptor parent(fd);
-        fd=openat(parent.get(),part.c_str(),flags);
+        fd=open_dir(parent.get(),part.c_str(),std::next(it)!=parts.end());
         if (fd<0 && errno==ENOENT) {
             if (!create) return -1;
             require(!mkdirat(parent.get(),part.c_str(),0700) || errno==EEXIST);
@@ -90,7 +107,7 @@ int open_store(string path, bool create) {
         }
         require(fd>=0);
         Descriptor next(fd);
-        require(!fstat(fd,&st) && (st.st_uid==geteuid() || st.st_uid==0));
+        require(!fstat(fd,&st) && S_ISDIR(st.st_mode) && (st.st_uid==geteuid() || st.st_uid==0));
         require(!(st.st_mode&0022) || (st.st_uid==0 && (st.st_mode&S_ISVTX)));
         next.release();
     }
@@ -116,7 +133,7 @@ string read_private(int dir, const char* filename, size_t max_size) try {
     return bytes;
 } catch (...) { throw std::invalid_argument("Invalid or unsafe telemetry file"); }
 
-void publish_private(int dir, const char* filename, std::string_view bytes) {
+void publish_private(int dir, const char* filename, std::string_view bytes,Durability durability) {
     struct stat st{};
     private_file(dir,filename,st);
     string temp=string(".")+filename+".pending";
@@ -132,9 +149,10 @@ void publish_private(int dir, const char* filename, std::string_view bytes) {
             require(n>0);
             bytes.remove_prefix(size_t(n));
         }
-        require(!fsync(fd) && !close(out.release()));
+        if (durability==Durability::persistent) require(!fsync(fd));
+        require(!close(out.release()));
         require(!renameat(dir,temp.c_str(),dir,filename));
-        fsync(dir);
+        if (durability==Durability::persistent) fsync(dir);
     } catch (...) {
         unlinkat(dir,temp.c_str(),0);
         throw;

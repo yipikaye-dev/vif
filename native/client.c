@@ -121,7 +121,10 @@ int main(int argc,char **argv) {
     // keeps the standalone engine available as a reference implementation.
     int completed=-1;
     char metric[96];
-    if (argc>=3 && (!strcmp(argv[1],"read") || !strcmp(argv[1],"search")) &&
+    // Codex tool processes can end before a detached sender runs. Keep
+    // measurements in the original engine, including fast read/search.
+    const int session=getenv("VIF_CODEX_SESSION")!=NULL || vif_codex_tool();
+    if (!session && argc>=3 && (!strcmp(argv[1],"read") || !strcmp(argv[1],"search")) &&
         !entered && !enabled("VIF_DAEMON_TRACE") && !enabled("VIF_NO_DAEMON") &&
         getuid()==geteuid() && getgid()==getegid()) {
         const char *key=getenv("VIF_POSTHOG_KEY");
@@ -150,7 +153,8 @@ int main(int argc,char **argv) {
     }
     struct sockaddr_un addr;
     int help=argc==3 && (!strcmp(argv[2],"--help") || !strcmp(argv[2],"-h"));
-    if (argc>1 && !help && vif_hot(argv[1]) && !enabled("VIF_NO_DAEMON") && !getenv("CODEX_SANDBOX") &&
+    if (!session && argc>1 && !help && vif_hot(argv[1]) && !enabled("VIF_NO_DAEMON") &&
+        !getenv("CODEX_SANDBOX") && !vif_network_disabled() &&
         getuid()==geteuid() && getgid()==getegid() && vif_endpoint(&addr,engine)) {
         if (completed>=0) {
             // Don't wait for daemon startup just to send a measurement.

@@ -356,6 +356,10 @@ std::string route_hook_command(const std::string& executable, const std::string&
     return render({executable, "route", "--format", format});
 }
 
+std::string telemetry_hook_command(const std::string& executable) {
+    return render({executable, "telemetry", "codex-hook"});
+}
+
 int route_cli(int argc, char** argv) {
     std::ostream& out=request::out();
     bool dry=false;

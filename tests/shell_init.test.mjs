@@ -97,6 +97,8 @@ test('zsh passes unsupported ops, piped input, sandbox and opt-out through unmod
   writeFileSync(join(root,'vif'),'#!/bin/sh\nprintf "%s\\n" "$@"\nexit 47\n',{mode:0o700})
   for (const [prefix,args] of [
     ['CODEX_SANDBOX=1 ',['read','sample.txt']],['CODEX_SANDBOX= ',['read','sample.txt']],
+    ['CODEX_TOOL_CALL_ID=call CODEX_SESSION_ID=session ',['read','sample.txt']],
+    ['CODEX_SANDBOX_NETWORK_DISABLED=1 ',['search','one','sample.txt']],
     ['VIF_NO_DAEMON=1 ',['search','one two','sample.txt']],['print data | ',['read','sample.txt']],
     ...['web','proxy','wrap','doctor','init','run','bypass','check'].map(x=>['',[x,'q u o t e']]),
     ['',['blob','--gc']],['',['stats','--watch']],['',[]]

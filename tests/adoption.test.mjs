@@ -2,7 +2,7 @@ import {captureKey as key} from './telemetry_fixture.mjs'
 import assert from 'node:assert/strict'
 import {execFile} from 'node:child_process'
 import {once} from 'node:events'
-import {chmodSync,existsSync,mkdirSync,mkdtempSync,readFileSync,renameSync,rmSync,statSync,symlinkSync,writeFileSync} from 'node:fs'
+import {chmodSync,existsSync,mkdirSync,mkdtempSync,readdirSync,readFileSync,renameSync,rmSync,statSync,symlinkSync,utimesSync,writeFileSync} from 'node:fs'
 import {rm} from 'node:fs/promises'
 import {createServer} from 'node:http'
 import {join} from 'node:path'
@@ -94,14 +94,14 @@ async function fixture(t,{xdg=true,stall=false}={}) {
     server.close()
     await rm(home,{force:true,recursive:true,maxRetries:6,retryDelay:50})
   })
-  function run(args,extra={},expected=0) {
+  function run(args,extra={},expected=0,input) {
     return new Promise((resolve,reject)=>{
       const child=execFile(binary,args,{cwd:home,env:{...env,...extra},timeout:cliTimeout(10000)},(e,stdout,stderr)=>{
         if(e?.signal || (e?.code??0)!==expected)
           reject(Error('Unexpected '+args[0]+' exit '+(e?.signal||e?.code||0)+' '+stderr))
         else resolve({stdout,stderr})
       })
-      child.stdin.end()
+      child.stdin.end(input)
     })
   }
   const json=async(...args)=>JSON.parse((await run(...args)).stdout)
@@ -118,6 +118,303 @@ async function fixture(t,{xdg=true,stall=false}={}) {
   }
   return {env,host,home,config,marker,run,json,status,on,events,captured,wait,server}
 }
+
+const desktop={CODEX_SESSION_ID:'session_CANARY',CODEX_THREAD_ID:'session_CANARY',CODEX_TOOL_CALL_ID:'call_CANARY'}
+const restricted={...desktop,CODEX_SANDBOX:'seatbelt',CODEX_SANDBOX_NETWORK_DISABLED:'1'}
+const find=['search','PROMPT','private-file']
+
+test('Codex Desktop sends directly without a wrapper, daemon, hook or exported key',async t=>{
+  const c=await fixture(t)
+  await c.on()
+  delete c.env.VIF_POSTHOG_HOST
+  const out=await c.run(find,{...desktop,VIF_DAEMON_TRACE:'1'})
+  assert.deepEqual(out,{stdout:'1:PROMPT_CANARY\n',stderr:''})
+  const saved=statSync(join(c.home,query[1])).size-Buffer.byteLength(out.stdout)
+  const p=validate(c.events()[0],'vif_heartbeat')
+  assert.deepEqual([p.cli_calls_delta,p.saved_bytes_delta,p.tokens_saved_delta],[1,saved,Math.floor(saved/4)])
+  await Promise.all(Array.from({length:8},()=>c.run(find,desktop)))
+  await c.run(['read','missing'],{...desktop,VIF_NO_DAEMON:'1'},1)
+  assert.equal(c.events().length,1)
+  const state=read(c.marker)
+  assert.deepEqual([state.cli_calls,state.saved_bytes],[9,8*saved])
+  assert.equal(existsSync(c.env.VIF_DAEMON_DIR),false)
+  age(c,state)
+  for(const extra of [{DO_NOT_TRACK:'1'},{VIF_NO_TELEMETRY:'1'},restricted])
+    await c.run(find,{...desktop,...extra})
+  assert.equal(c.events().length,1)
+  await c.run(find,{...desktop,VIF_NO_DAEMON:'1'})
+  assert.equal(validate(c.events()[1],'vif_heartbeat').cli_calls_delta,10)
+  await c.run(['telemetry','off'])
+  await c.run(find,desktop)
+  assert.equal(read(c.marker).cli_calls,0)
+})
+
+test('Codex Desktop preserves full mode and the explicit CLI session takes precedence',async t=>{
+  const c=await codexFixture(t,'"$VIF_BIN" search PROMPT private-file')
+  await c.session(desktop)
+  assert.equal(validate(c.events()[0],'vif_heartbeat').cli_calls_delta,1)
+  await c.on('--mode','full')
+  await c.run(find,desktop)
+  assert.deepEqual(c.events().map(e=>e.event),['vif_heartbeat','vif_cli_run'])
+  assert.equal(c.events()[1].properties.command_kind,'search')
+})
+
+async function desktopFixture(t) {
+  const c=await fixture(t)
+  await c.on()
+  delete c.env.VIF_POSTHOG_HOST
+  c.env.TMPDIR=c.home
+  c.hook=async(name,attrs={},extra={})=>{
+    const payload={hook_event_name:name,tool_name:'Bash',tool_use_id:desktop.CODEX_TOOL_CALL_ID,
+      session_id:desktop.CODEX_SESSION_ID,turn_id:'turn_CANARY',cwd:c.home,
+      tool_input:{command:'command_CANARY'},tool_response:{output:'stdout_CANARY'},...attrs}
+    const out=await c.run(['telemetry','codex-hook'],extra,0,JSON.stringify(payload))
+    assert.deepEqual(out,{stdout:'',stderr:''})
+  }
+  return c
+}
+
+test('Codex passive hooks hand off only matching offline calls once and never double-count online tools',async t=>{
+  const c=await desktopFixture(t)
+  await c.run(find,restricted)
+  await c.hook('PostToolUse')
+  await c.hook('PreToolUse')
+  for(const extra of [{DO_NOT_TRACK:'1'},{VIF_NO_TELEMETRY:'1'},{VIF_TELEMETRY_ID:'other'},
+                      {CODEX_TOOL_CALL_ID:'other'},{CODEX_SESSION_ID:'other'}])
+    await c.run(find,{...restricted,...extra})
+  const out=await Promise.all(Array.from({length:4},()=>c.run(find,restricted)))
+  await c.run(['read','missing'],restricted,1)
+  await c.hook('PostToolUse',{tool_use_id:'other'})
+  await c.hook('PostToolUse',{tool_name:'apply_patch'})
+  await c.hook('PostToolUse',{session_id:'other'})
+  await c.hook('PostToolUse',{},restricted)
+  assert.equal(existsSync(c.marker),false)
+  assert.equal(c.events().length,0)
+  await Promise.all([c.hook('PostToolUse'),c.hook('PostToolUse')])
+  const saved=4*(statSync(join(c.home,query[1])).size-Buffer.byteLength(out[0].stdout))
+  const p=validate(c.events()[0],'vif_heartbeat')
+  assert.deepEqual([p.cli_calls_delta,p.saved_bytes_delta,p.tokens_saved_delta],[5,saved,Math.floor(saved/4)])
+  assert.equal(read(c.marker).cli_calls,0)
+  await c.hook('PreToolUse')
+  await c.run(find,desktop)
+  await c.hook('PostToolUse')
+  assert.equal(read(c.marker).cli_calls,1)
+})
+
+test('Codex passive hooks reject withdrawn consent, changed identity, unsafe input and stale counters',async t=>{
+  const c=await desktopFixture(t)
+  for(const extra of [{DO_NOT_TRACK:'1'},{VIF_NO_TELEMETRY:'1'},{VIF_TELEMETRY_ID:'other'}]){
+    await c.hook('PreToolUse')
+    await c.run(find,restricted)
+    await c.hook('PostToolUse',{},extra)
+    await c.hook('PostToolUse')
+  }
+  await c.hook('PreToolUse')
+  await c.run(find,restricted)
+  await c.run(['telemetry','off'])
+  await c.on()
+  await c.hook('PostToolUse')
+  await c.hook('PreToolUse')
+  await c.run(find,restricted)
+  const dir=join(c.home,'vif-codex-'+process.getuid())
+  const [name]=readdirSync(dir)
+  assert.match(name,/^[a-f0-9]{64}$/)
+  const counter=join(dir,name)
+  assert.equal(perms(dir),0o700)
+  assert.equal(perms(counter),0o600)
+  assert.doesNotMatch(readFileSync(counter,'utf8'),canary)
+  utimesSync(counter,1,1)
+  await c.hook('PostToolUse')
+  assert.equal(existsSync(counter),false)
+  for (const input of ['{','{}','{"tool_name":"Bash"}','x'.repeat(2**20+1)]) {
+    const out=await c.run(['telemetry','codex-hook'],{},0,input)
+    assert.deepEqual(out,{stdout:'',stderr:''})
+  }
+  assert.equal(existsSync(c.marker),false)
+  assert.deepEqual(c.events(),[])
+})
+
+test('global Codex setup adds passive handlers only for saved heartbeat consent, preserving unrelated hooks',async t=>{
+  const c=await fixture(t)
+  delete c.env.VIF_POSTHOG_HOST
+  const args=['init','--codex','--global','--with-hook']
+  const path=join(c.home,'.codex/hooks.json')
+  mkdirSync(join(c.home,'.codex'))
+  const original={hooks:{PostToolUse:[{matcher:'^Bash$',hooks:[{type:'command',command:'other'}]}]}}
+  writeFileSync(path,JSON.stringify(original))
+  await c.run(args)
+  const regular=read(path)
+  assert.equal(regular.hooks.PreToolUse.length,1)
+  assert.deepEqual(regular.hooks.PostToolUse,original.hooks.PostToolUse)
+  await c.on()
+  for(const extra of [{DO_NOT_TRACK:'1'},{VIF_NO_TELEMETRY:'1'},{VIF_TELEMETRY_MODE:'full'}]){
+    await c.run(args,extra)
+    assert.deepEqual(read(path),regular)
+  }
+  assert.match((await c.run([...args,'--dry-run'])).stdout,/PostToolUse/)
+  assert.deepEqual(read(path),regular)
+  await c.run(args)
+  const enabled=read(path)
+  for(const event of ['PreToolUse','PostToolUse']) {
+    assert.equal(enabled.hooks[event].length,2)
+    assert.deepEqual(enabled.hooks[event][0],regular.hooks[event][0])
+    assert.match(enabled.hooks[event][1].hooks[0].command,/ telemetry codex-hook$/)
+  }
+  await c.run(args)
+  assert.deepEqual(read(path),enabled)
+  await c.run(['telemetry','off'])
+  await c.run([...args,'--uninstall'])
+  assert.deepEqual(read(path),original)
+})
+
+// An offline Codex stand-in for CI. No model, user settings or external HTTP.
+async function codexFixture(t,script) {
+  const c=await fixture(t)
+  await c.on()
+  delete c.env.VIF_POSTHOG_HOST
+  Object.assign(c.env,{TMPDIR:c.home,PATH:c.home+':/usr/bin:/bin',VIF_BIN:binary,VIF_NO_AUTO_UPDATE:'1'})
+  writeFileSync(join(c.home,'codex'),'#!/bin/sh\nset -eu\n'+
+    'export CODEX_SANDBOX=seatbelt CODEX_SANDBOX_NETWORK_DISABLED=1\n'+
+    'printf "%s" "$VIF_CODEX_SESSION" > scratch\n'+script+'\n',{mode:0o700})
+  c.session=(extra={},status=0)=>c.run(['telemetry','codex','--','exec','a b'],extra,status)
+  c.scratch=()=>readFileSync(join(c.home,'scratch'),'utf8')
+  return c
+}
+
+test('Codex host counts direct reads and searches once, preserves output, exit and local logging',async t=>{
+  const c=await codexFixture(t,`
+    test "$#" = 2 && test "$1" = exec && test "$2" = "a b" || exit 42
+    test "$VIF_NO_DAEMON" = 1 && test "$VIF_AUTO_BUGREPORT" = 0 || exit 43
+    "$VIF_BIN" search PROMPT private-file
+    "$VIF_BIN" read private-file:2
+    if test -n "\${FIRST:-}"; then test ! -f "$XDG_STATE_HOME/vif/heartbeat-state.json"; fi
+    exit 17`)
+  const log=join(c.home,'usage.jsonl')
+  const original=readFileSync(join(c.home,'private-file'),'utf8')
+  const {stdout,stderr}=await c.session({VIF_LOG:log,FIRST:'yes'},17)
+  assert.equal(stdout,'1:'+original)
+  assert.equal(stderr,'')
+  assert.equal(readFileSync(log,'utf8').trim().split('\n').length,2)
+  assert.equal(existsSync(c.scratch()),false)
+  const savings=Buffer.byteLength(original)*2-Buffer.byteLength(stdout)
+  const p=validate(c.events()[0],'vif_heartbeat')
+  assert.deepEqual([p.cli_calls_delta,p.saved_bytes_delta,p.tokens_saved_delta],[2,savings,Math.floor(savings/4)])
+  const first=c.scratch()
+  await c.session({},17)
+  assert.notEqual(c.scratch(),first)
+  assert.equal(c.events().length,1)
+  const state=await pending(c,2)
+  assert.equal(state.saved_bytes,savings)
+  age(c,state)
+  await c.session({},17)
+  assert.equal(c.events().length,2)
+  assert.equal(validate(c.events()[1],'vif_heartbeat').cli_calls_delta,4)
+})
+
+test('Codex session respects opt-outs and consent changes, even after collecting',async t=>{
+  const c=await codexFixture(t,`
+    DO_NOT_TRACK=1 "$VIF_BIN" search PROMPT private-file
+    VIF_NO_TELEMETRY=1 "$VIF_BIN" read private-file:2
+    VIF_TELEMETRY_ID=other "$VIF_BIN" read private-file:2
+    if test -n "\${CHANGE:-}"; then
+      "$VIF_BIN" search PROMPT private-file
+      "$VIF_BIN" telemetry off
+    fi`)
+  for(const extra of [{DO_NOT_TRACK:'1'},{VIF_NO_TELEMETRY:'1'},{VIF_TELEMETRY_MODE:'full'},
+                      {VIF_POSTHOG_KEY:altKey},{CODEX_SANDBOX:'seatbelt'}])
+    await c.session(extra,1)
+  assert.equal(existsSync(join(c.home,'scratch')),false)
+  assert.match((await c.session()).stderr,/no Vif calls recorded/)
+  await c.session({CHANGE:'yes'})
+  await c.session({},1)
+  assert.deepEqual(c.events(),[])
+  assert.equal(existsSync(c.marker),false)
+})
+
+test('Codex host excludes failed savings and handles concurrent writers and nested commands',async t=>{
+  const c=await codexFixture(t,`
+    unset VIF_AUTO_BUGREPORT
+    "$VIF_BIN" search PROMPT private-file &
+    "$VIF_BIN" search PROMPT private-file &
+    wait
+    "$VIF_BIN" read does-not-exist && exit 9
+    "$VIF_BIN" check -- /bin/sh -c 'test -z "\${VIF_CODEX_SESSION:-}" && test "$VIF_NO_TELEMETRY" = 1'`)
+  await c.on('--auto-bugreport')
+  await c.session()
+  assert.equal(existsSync(join(c.env.XDG_STATE_HOME,'vif/bugreports')),false)
+  assert.equal(c.events().length,1)
+  const p=validate(c.events()[0],'vif_heartbeat')
+  assert.equal(p.cli_calls_delta,4)
+  assert.equal(p.saved_bytes_delta,2*(statSync(join(c.home,'private-file')).size-Buffer.byteLength('1:PROMPT_CANARY\n')))
+})
+
+test('a burst of Codex searches contributes every result to one session heartbeat',async t=>{
+  const c=await codexFixture(t,`
+    i=0
+    while test "$i" -lt 16; do
+      "$VIF_BIN" search PROMPT private-file &
+      i=$((i+1))
+    done
+    wait`)
+  const {stdout}=await c.session()
+  assert.equal(stdout,'1:PROMPT_CANARY\n'.repeat(16))
+  assert.equal(c.events().length,1)
+  const p=validate(c.events()[0],'vif_heartbeat')
+  const saved=16*statSync(join(c.home,'private-file')).size-Buffer.byteLength(stdout)
+  assert.deepEqual([p.cli_calls_delta,p.saved_bytes_delta,p.tokens_saved_delta],[16,saved,Math.floor(saved/4)])
+})
+
+test('Codex rejects invalid, oversized and redirected counters without replaying old logs',async t=>{
+  const c=await codexFixture(t,`
+    "$VIF_BIN" search PROMPT private-file
+    case "$TAMPER" in
+      size) dd if=/dev/zero of="$VIF_CODEX_SESSION/counts" bs=512 count=1 2>/dev/null ;;
+      link) mv "$VIF_CODEX_SESSION/counts" original && ln -s "$HOME/original" "$VIF_CODEX_SESSION/counts" ;;
+      malformed) printf '[1,2,3]' > "$VIF_CODEX_SESSION/counts" ;;
+    esac`)
+  for(const TAMPER of ['size','link','malformed']) {
+    assert.match((await c.session({TAMPER})).stderr,/could not verify/)
+    assert.equal(existsSync(c.scratch()),false)
+  }
+  assert.equal(existsSync(c.marker),false)
+  assert.deepEqual(c.events(),[])
+})
+
+test('a network-disabled unwrapped Codex tool never consumes the host heartbeat window',async t=>{
+  const c=await fixture(t)
+  await c.on()
+  await c.run(query,{CODEX_SANDBOX:'seatbelt',CODEX_SANDBOX_NETWORK_DISABLED:'1',VIF_NO_DAEMON:'1'})
+  await c.run(query,{CODEX_SANDBOX_NETWORK_DISABLED:'1'})
+  await c.run(['search','PROMPT','private-file'],{CODEX_SANDBOX_NETWORK_DISABLED:'1',VIF_DAEMON_TRACE:'1'})
+  await delay(200)
+  assert.equal(existsSync(c.marker),false)
+  assert.deepEqual(c.events(),[])
+})
+
+test('Codex can traverse a search-only ancestor without relaxing the store permissions',async t=>{
+  const c=await codexFixture(t,'"$VIF_BIN" search PROMPT private-file')
+  chmodSync(c.env.XDG_CONFIG_HOME,0o100)
+  try {
+    await c.session()
+    assert.equal(validate(c.events()[0],'vif_heartbeat').cli_calls_delta,1)
+    assert.equal(perms(c.env.XDG_CONFIG_HOME),0o100)
+    assert.equal(perms(c.config),0o600)
+    chmodSync(c.config,0o644)
+    await c.session({},1)
+    assert.equal(c.events().length,1)
+  } finally {
+    chmodSync(c.env.XDG_CONFIG_HOME,0o700)
+  }
+})
+
+test('Codex counter write failure leaves the tool result intact',async t=>{
+  const c=await codexFixture(t,'ulimit -f 0\nexec "$VIF_BIN" search PROMPT private-file')
+  const result=await c.session()
+  assert.equal(result.stdout,'1:PROMPT_CANARY\n')
+  assert.match(result.stderr,/no Vif calls recorded/)
+  assert.equal(c.events().length,0)
+  assert.equal(existsSync(c.scratch()),false)
+})
 
 test('on/off persists a private XDG config, retaining settings without revealing the key',async t=>{
   const c=await fixture(t)

@@ -28,6 +28,19 @@
 struct vif_request { uint32_t bytes, argc, env_mask, tty; };
 struct vif_reply { uint32_t pid, status, out, err; };
 
+// These hints select a local execution path. Never put Codex identifiers in
+// a daemon frame, metric, log or child argument.
+static inline int vif_codex_tool(void) {
+    const char *id=getenv("CODEX_TOOL_CALL_ID"), *session=getenv("CODEX_SESSION_ID");
+    if (!session || !*session) session=getenv("CODEX_THREAD_ID");
+    return id && *id && session && *session;
+}
+
+static inline int vif_network_disabled(void) {
+    const char *disabled=getenv("CODEX_SANDBOX_NETWORK_DISABLED");
+    return disabled && !strcmp(disabled,"1");
+}
+
 static inline int vif_hot(const char *s) {
     return !strcmp(s,"read") || !strcmp(s,"search") || !strcmp(s,"agg") ||
            !strcmp(s,"pack") || !strcmp(s,"locate") || !strcmp(s,"route") ||

@@ -1,6 +1,7 @@
 #include "telemetry_settings.hpp"
 #include "telemetry_store.hpp"
 #include "telemetry.hpp"
+#include "ipc.h"
 #include <charconv>
 #include <limits.h>
 #include <unistd.h>
@@ -154,6 +155,7 @@ void configure(int argc,char** argv) {
 
 namespace vif::reports {
 bool enabled() noexcept {
+    if (!request::active && (std::getenv("VIF_CODEX_SESSION") || vif_network_disabled())) return false;
     if (request::active && request::active->socket<0) return false;
     if (auto v=request::env("VIF_AUTO_BUGREPORT")) return std::string_view(v)=="1";
     return telemetry::config().automatic;

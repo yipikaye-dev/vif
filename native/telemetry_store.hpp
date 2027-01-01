@@ -13,5 +13,7 @@ void update_config(const Json& changes, void (*validate)(const Json&));
 int open_store(std::string path, bool create);
 void lock_store(int fd, bool writing, unsigned retries=200);
 std::string read_private(int dir, const char* filename, size_t max_size);
-void publish_private(int dir, const char* filename, std::string_view bytes);
+enum class Durability { persistent, temporary };
+void publish_private(int dir, const char* filename, std::string_view bytes,
+                     Durability durability=Durability::persistent);
 } // namespace vif::telemetry

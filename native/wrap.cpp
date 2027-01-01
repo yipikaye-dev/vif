@@ -230,9 +230,14 @@ int wrap_cli(int argc,char** argv) {
         std::cout<<"Output shaper "<<(shaper.empty()?"off":shaper)<<'\n';
         return 0;
     }
+    return launch_agent(command,argv+pos,env);
+}
+
+int launch_agent(string command,char** tail,const std::map<string,string>& env) {
+    for(int sig:{SIGTERM,SIGHUP,SIGINT,SIGQUIT}) std::signal(sig,forward_signal);
     if(interrupted) return 128+interrupted;
     std::vector<char*> args{command.data()};
-    for(;pos<argc;++pos) args.push_back(argv[pos]);
+    for(;*tail;++tail) args.push_back(*tail);
     args.push_back(nullptr);
     auto pid=fork();
     if(pid<0) throw std::runtime_error("Cannot launch agent");
@@ -241,7 +246,7 @@ int wrap_cli(int argc,char** argv) {
         for(auto& [key,val]:env) if(setenv(key.c_str(),val.c_str(),1)) _exit(126);
         execvp(args[0],args.data());
         int err=errno;
-        perror("vif wrap");
+        perror("vif: cannot start agent");
         _exit(err==ENOENT?127:126);
     }
     child_pid=pid;

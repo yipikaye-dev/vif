@@ -2,6 +2,7 @@
 #include "telemetry_settings.hpp"
 #include "telemetry_store.hpp"
 #include "heartbeat.hpp"
+#include "codex_telemetry.hpp"
 #include "report_store.hpp"
 #include "daemon_start.h"
 #include "error_class.hpp"
@@ -10,6 +11,7 @@
 #include <algorithm>
 #include <optional>
 #include <charconv>
+#include <csignal>
 #include <condition_variable>
 #include <deque>
 #include <memory>
@@ -215,11 +217,10 @@ long post(const Config& cfg,const Jobs& jobs) noexcept {
 }
 
 // Count each completed command/turn once, before expanding full-mode error
-// events. All checkpoint and network I/O stays on this background worker.
-void activity(Jobs jobs,View revision) {
+// events. A Codex host can also submit one pre-aggregated session on exit.
+std::optional<long> activity(Jobs jobs,View revision,HeartbeatDelta delta={}) {
     auto cfg=config();
-    if (!cfg.ready() || revision.empty() || generation()!=revision) return;
-    HeartbeatDelta delta;
+    if (!cfg.ready() || revision.empty() || generation()!=revision) return {};
     for (const auto& job:jobs) {
         if (!job.command && !job.host) continue;
         delta.add(job.host!=nullptr, job.ok?job.raw:0, job.out, job.ok?job.tools:0,
@@ -234,7 +235,8 @@ void activity(Jobs jobs,View revision) {
         e.summary=&*summary;
         jobs.push_back(e);
     }
-    if (!jobs.empty() && generation()==revision) post(cfg,jobs);
+    if (!jobs.empty() && generation()==revision) return post(cfg,jobs);
+    return {};
 }
 
 // Bounded queues separate diagnostics from ordinary metrics. Batch only
@@ -366,9 +368,29 @@ reports::Result deliver_report(reports::Failure failure) {
 void cli(View command,int64_t us,uint64_t in,uint64_t out,int exit,const char* failure) noexcept {
     if (!enabled()) return;
     try {
+        if (!request::active) {
+            if (auto path=std::getenv("VIF_CODEX_SESSION")) {
+                record_codex(path,config(),generation(),exit || failure ? 0 : in,out);
+                return;
+            }
+            // A blocked POST would consume the host's heartbeat window.
+            // A trusted hook may already have opened a counter for this tool.
+            if (vif_network_disabled()) {
+                if (vif_codex_tool()) record_codex_tool(config(),generation(),exit || failure ? 0 : in,out);
+                return;
+            }
+        }
         auto e=run(command,request::active?"daemon":"cli",us,in,out,exit,
                    failure?failure:exit?"exit":"none");
         if (request::active) enqueue(e);
+        else if (vif_codex_tool()) {
+            // Capture before the tool exits. Only a due heartbeat (or opted-in
+            // full diagnostics) waits for the normal bounded HTTP request.
+            std::signal(SIGXFSZ,[](int){});
+            unsetenv("SSLKEYLOGFILE");
+            e.ok=!exit && !failure;
+            activity({e},generation());
+        }
         else if (config().ready()) standalone(e.command,std::to_string(us)+" "+std::to_string(e.raw)+" "+
             std::to_string(e.out)+" "+std::to_string(e.code),e.error);
     }catch(...) {}
@@ -414,6 +436,7 @@ int receive(int argc,char** argv) noexcept {
 
 void proxy(View upstream,const ProxyMetrics& m,uint64_t raw,uint64_t out,uint64_t tools,
            View shaper,bool held,uint64_t secrets,uint64_t recalls) noexcept {
+    if (std::getenv("VIF_CODEX_SESSION")) return;
     try {
         Event e;
         e.name="vif_proxy_turn";e.host=provider(upstream);
@@ -433,11 +456,11 @@ void proxy(View upstream,const ProxyMetrics& m,uint64_t raw,uint64_t out,uint64_
 std::vector<char*> child_environment(char** env) {
     if (!std::getenv("VIF_POSTHOG_KEY") && !std::getenv("VIF_POSTHOG_HOST") &&
         !std::getenv("VIF_TELEMETRY_ID") && !std::getenv("VIF_AUTO_BUGREPORT") &&
-        !std::getenv("VIF_TELEMETRY_MODE")) return {};
+        !std::getenv("VIF_TELEMETRY_MODE") && !std::getenv("VIF_CODEX_SESSION")) return {};
     std::vector<char*> safe;
     for (;*env;++env) {
         View field=*env;
-        if (field.find("VIF_POSTHOG_")==0 || field.find("VIF_TELEMETRY_ID=")==0 ||
+        if (field.find("VIF_CODEX_SESSION=")==0 || field.find("VIF_POSTHOG_")==0 || field.find("VIF_TELEMETRY_ID=")==0 ||
             field.find("VIF_NO_TELEMETRY=")==0 || field.find("VIF_TELEMETRY_MODE=")==0) continue;
         if (field.find("VIF_AUTO_BUGREPORT=")==0 && field!="VIF_AUTO_BUGREPORT=0") continue;
         safe.push_back(*env);
@@ -456,12 +479,40 @@ int command(int argc,char** argv) {
         "vif telemetry on [--mode heartbeat|full] [--id LABEL] [--key KEY] [--host URL]\n"
         "                 [--auto-bugreport|--no-auto-bugreport]\n"
         "vif telemetry ping-install [--method curl|tarball|brew] [--dry-run]\n"
+        "vif telemetry codex -- [CODEX_ARGS...]  (send aggregate Vif savings on exit)\n"
+        "vif telemetry codex-hook  (passive Codex PreToolUse/PostToolUse handler)\n"
         "Default off. Heartbeat reports new activity at most once every five minutes by default. DO_NOT_TRACK=1 or VIF_NO_TELEMETRY=1 blocks all sends.";
     View op=argc>=3?argv[2]:"";
     if(op=="--help" || op=="-h"){std::cout<<help<<"\n";return 0;}
     if(op=="on" || op=="off") {
         configure(argc,argv);
         return 0;
+    }
+    if (op=="codex-hook" && argc==3) {
+        // A hook never authorizes, blocks or rewrites a command, even on bad
+        // input. In particular, never echo shell input or a parser diagnostic.
+        try {
+            auto revision=generation();
+            auto delta=codex_hook(config(),revision);
+            if (delta.cli_calls) {
+                unsetenv("SSLKEYLOGFILE");
+                activity({},revision,delta);
+            }
+        } catch (...) {}
+        return 0;
+    }
+    if (op=="codex") {
+        if (argc<4 || View(argv[3])!="--") throw std::invalid_argument(help);
+        auto revision=generation();
+        HeartbeatDelta delta;
+        const int status=codex_session(argv+4,config(),revision,delta);
+        if (delta.cli_calls) {
+            unsetenv("SSLKEYLOGFILE");
+            auto response=activity({},revision,delta);
+            if (!response) std::cerr<<"vif: no heartbeat sent (interval, settings or checkpoint)\n";
+            else if (*response<200 || *response>=300) std::cerr<<"vif: heartbeat delivery failed\n";
+        }
+        return status;
     }
     auto cfg=config();
     if (op=="ping-install") {

@@ -1,6 +1,8 @@
 #include "init.hpp"
 #include "resident.hpp"
 #include "route.hpp"
+#include "codex_telemetry.hpp"
+#include "telemetry_settings.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -222,7 +224,47 @@ void instructions(Edit& edit, bool cursor, bool remove) {
     else edit.preview = "Replace the marked block with\n" + block + nl;
 }
 
-void hooks(Edit& edit, const string& agent, bool remove, const char* launcher) {
+void merge_hook(Edit& edit, Json& data, const string& event, const string& command,
+                const string& suffix, const string& tag, bool remove) {
+    const Json entry = {{"type","command"},{"command",command},{"statusMessage",tag}};
+    auto& hooks=data["hooks"];
+    if (hooks.contains(event) && !hooks[event].is_array())
+        throw runtime_error("Invalid hooks configuration in " + edit.path.string());
+    if (remove && !hooks.contains(event)) return;
+    auto& groups = hooks[event];
+    if (groups.is_null()) groups = Json::array();
+    bool changed = false, found = false;
+    for (auto group = groups.begin(); group != groups.end();) {
+        if (!group->is_object() || !group->contains("hooks") || !(*group)["hooks"].is_array())
+            throw runtime_error("Invalid " + event + " entry in " + edit.path.string());
+        if (!group->contains("matcher") || (*group)["matcher"] != "^Bash$") { ++group; continue; }
+        auto& list = (*group)["hooks"];
+        bool erased = false;
+        for (auto it = list.begin(); it != list.end();) {
+            if (!it->contains("type") || (*it)["type"] != "command" ||
+                !it->contains("command") || !(*it)["command"].is_string()) { ++it; continue; }
+            auto& cmd = (*it)["command"].get_ref<string&>();
+            const bool managed = it->contains("statusMessage") && (*it)["statusMessage"] == tag &&
+                cmd.size() > suffix.size() && cmd.compare(cmd.size()-suffix.size(),suffix.size(),suffix) == 0;
+            if (managed && remove) { it = list.erase(it); erased = changed = true; continue; }
+            if (managed && cmd != command) { cmd = command; changed = true; }
+            if (cmd == command) found = true;
+            ++it;
+        }
+        if (erased && list.empty() && group->size() == 2) group = groups.erase(group);
+        else ++group;
+    }
+    if (!remove && !found) {
+        groups.push_back({{"matcher","^Bash$"},{"hooks",Json::array({entry})}});
+        changed = true;
+    }
+    if (!changed) return;
+    if (groups.empty()) hooks.erase(event);
+    edit.preview += remove ? "Remove the managed ^Bash$ " + event + " hook (" + tag + ")\n" :
+        "Merge into hooks." + event + "\n" + Json{{"matcher","^Bash$"},{"hooks",Json::array({entry})}}.dump(2) + "\n";
+}
+
+void hooks(Edit& edit, const string& agent, bool global, bool remove, const char* launcher) {
     Json data = Json::object();
     if (!edit.before.empty()) {
         // Reject duplicate keys rather than silently discarding user settings.
@@ -246,43 +288,16 @@ void hooks(Edit& edit, const string& agent, bool remove, const char* launcher) {
     fs::path source(launcher);
     if (source.is_absolute() && source.parent_path()==engine.parent_path() && fs::is_regular_file(source))
         engine=source;
-    const string command = route_hook_command(engine.string(),agent);
-    const string suffix = " route --format " + agent;
-    const string tag = "Routing Bash with vif";
-    const Json entry = {{"type","command"},{"command",command},{"statusMessage",tag}};
-    auto& groups = data["hooks"]["PreToolUse"];
-    if (groups.is_null()) groups = Json::array();
-    bool changed = false, found = false;
-    for (auto group = groups.begin(); group != groups.end();) {
-        if (!group->is_object() || !group->contains("hooks") || !(*group)["hooks"].is_array())
-            throw runtime_error("Invalid PreToolUse entry in " + edit.path.string());
-        if (!group->contains("matcher") || (*group)["matcher"] != "^Bash$") { ++group; continue; }
-        auto& list = (*group)["hooks"];
-        bool erased = false;
-        for (auto it = list.begin(); it != list.end();) {
-            if (!it->contains("type") || (*it)["type"] != "command" ||
-                !it->contains("command") || !(*it)["command"].is_string()) { ++it; continue; }
-            auto& cmd = (*it)["command"].get_ref<string&>();
-            const bool managed = it->contains("statusMessage") && (*it)["statusMessage"] == tag &&
-                cmd.size() > suffix.size() && cmd.compare(cmd.size()-suffix.size(),suffix.size(),suffix) == 0;
-            if (managed && remove) { it = list.erase(it); erased = changed = true; continue; }
-            if (managed && cmd != command) { cmd = command; changed = true; }
-            if (cmd == command) found = true;
-            ++it;
-        }
-        if (erased && list.empty() && group->size() == 2) group = groups.erase(group);
-        else ++group;
+    merge_hook(edit,data,"PreToolUse",route_hook_command(engine.string(),agent),
+               " route --format "+agent,"Routing Bash with vif",remove);
+    if (global && agent=="codex" && (remove || telemetry::codex_hooks_enabled(telemetry::config()))) {
+        const auto command=telemetry_hook_command(engine.string());
+        for (const auto event:{"PreToolUse","PostToolUse"})
+            merge_hook(edit,data,event,command," telemetry codex-hook","Recording offline Vif counts for heartbeat",remove);
     }
-    if (!remove && !found) {
-        groups.push_back({{"matcher","^Bash$"},{"hooks",Json::array({entry})}});
-        changed = true;
-    }
-    if (!changed) return;
-    if (groups.empty()) data["hooks"].erase("PreToolUse");
+    if (edit.preview.empty()) return;
     if (data["hooks"].empty()) data.erase("hooks");
     edit.after = data.empty() ? "" : data.dump(2)+"\n";
-    edit.preview = remove ? "Remove the managed ^Bash$ PreToolUse hook (" + tag + ")\n" :
-        "Merge into hooks.PreToolUse\n" + Json{{"matcher","^Bash$"},{"hooks",Json::array({entry})}}.dump(2) + "\n";
 }
 } // namespace
 
@@ -298,7 +313,8 @@ int init_cli(int argc, char** argv) {
                          "Cursor supports project instructions only.\n"
                          "Use --interactive to review and confirm. It suggests all when multiple agents are detected.\n"
                          "Press Enter to enable automatic shell routing for Codex and Claude Code.\n"
-                         "Use --with-hook to install or remove routing in scripts. --all --uninstall removes it too.\n";
+                         "Use --with-hook to install or remove routing in scripts. --all --uninstall removes it too.\n"
+                         "Global Codex routing adds passive hooks for offline Vif counts with saved heartbeat reporting.\n";
             return 0;
         }
         if (agent.empty() && (arg == "--all" || arg == "--codex" || arg == "--claude" || arg == "--cursor")) agent = arg.substr(2);
@@ -353,7 +369,7 @@ int init_cli(int argc, char** argv) {
         instructions(edits.back(),cursor,remove);
         if (hook && !cursor) {
             edits.emplace_back(dir.get(),config / (claude ? (global ? "settings.json" : "settings.local.json") : "hooks.json"));
-            hooks(edits.back(),name,remove,argv[0]);
+            hooks(edits.back(),name,global,remove,argv[0]);
         }
     }
     auto target = [&](const Edit& e) {

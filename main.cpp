@@ -354,7 +354,7 @@ int resident_query(int argc, char** argv) {
 void usage() {
     vif::request::out() << "vif bugreport [--out PATH] [--json] [--days N]\n"
                  "vif bugreport --test-auto [--dry-run]\n"
-                 "vif telemetry status | on | off | ping-install | test (see vif telemetry --help)\n"
+                 "vif telemetry status | on | off | ping-install | test | codex (see vif telemetry --help)\n"
                  "vif --version [--build-id] | --build-id\n"
                  "vif daemon path | start\n"
                  "vif shell-init zsh\n"

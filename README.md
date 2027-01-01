@@ -67,6 +67,8 @@ Use `--dry-run` to preview changes. Add `--project` to configure Codex or Claude
 
 For Codex and Claude Code, [`vif init --interactive`](docs/queries.md#agent-setup) offers global scope and the optional Bash hook. Press Enter at each prompt to accept. Type `n` to skip the hook. Scripted installs require `--with-hook` to include it.
 
+With [heartbeat reporting](docs/queries.md#codex-desktop) enabled, ordinary Vif commands in Codex Desktop report automatically when the shell has network access. For offline shells, global Codex hook setup includes two passive handlers to review and trust in Codex. Only Vif activity contributes to the estimates. The [explicit Codex CLI launcher](docs/queries.md#codex-cli-sessions) remains available.
+
 ### Try it in this checkout
 
 ```sh
