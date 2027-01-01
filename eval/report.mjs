@@ -1,11 +1,49 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { closeSync, constants, fstatSync, openSync, readFileSync, readSync } from 'node:fs'
+import { join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { fileURLToPath } from 'node:url'
 import { taskNames } from './fixtures.mjs'
 
 // Keep new evaluations compatible with the existing report format.
 export const suiteField = 'taskSuite'
+
+// Read just the last JSONL record. Older observations stay in the journal even
+// when an earlier build is tested again after an intervening decision.
+function lastRecord(dir) {
+  let fd
+  try {
+    fd = openSync(join(dir, 'journal.jsonl'), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    const stat = fstatSync(fd)
+    assert(stat.isFile(), 'Expected a regular journal file')
+    let end = stat.size
+    const chunks = []
+    while (end) {
+      const block = Buffer.alloc(Math.min(end, 4096))
+      end -= block.length
+      assert.equal(readSync(fd, block, 0, block.length, end), block.length, 'Journal truncated during read')
+      const start = block.lastIndexOf(10, chunks.length ? -1 : -2)
+      chunks.unshift(block.subarray(start + 1))
+      if (start >= 0) break
+    }
+    const line = Buffer.concat(chunks).toString('utf8').trim()
+    return line ? JSON.parse(line) : null
+  } catch (err) {
+    if (err.code === 'ENOENT') return null
+    throw err
+  } finally {
+    if (fd !== undefined) closeSync(fd)
+  }
+}
+
+export function sameExperiment(dir, entry) {
+  const last = lastRecord(dir)
+  if (!last || last.type !== entry.type || last.commit !== entry.commit) return false
+  const fields = ['binary_sha256', 'engine_sha256', 'fixture_revision', 'suite', 'model', 'platform',
+    'requested_suite', 'requested_task', 'complete', 'attempts', 'passed', 'failed', 'error', 'results']
+  const key = evidence => JSON.stringify(fields.map(field => evidence[field]))
+  return key(last.evidence) === key(entry.evidence)
+}
 
 export function readReport(path) {
   const bytes = readFileSync(path)

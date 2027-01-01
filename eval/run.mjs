@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { parseArgs } from 'node:util'
 import { fileURLToPath } from 'node:url'
-import { binaryHashes, fixtureRevision, gate, reference } from './gate.mjs'
+import { binaryHashes, fixtureRevision, gate, localPlatform, reference } from './gate.mjs'
 import { join, resolve, dirname, delimiter } from 'node:path'
-import { tmpdir, arch, platform } from 'node:os'
+import { tmpdir } from 'node:os'
 import { appendFileSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync,
   readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { once } from 'node:events'
@@ -11,12 +11,12 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { checkArgv, fixtureServer, setup, tasks, taskNames } from './fixtures.mjs'
 import { runAgent, curlPages, serverArgs } from './agent.mjs'
-import { suiteField, totals } from './report.mjs'
+import { sameExperiment, suiteField, totals } from './report.mjs'
 
 const rootDir = fileURLToPath(new URL('../', import.meta.url))
 const json = value => JSON.stringify(value, null, 2) + '\n'
 
-function journal(report, error) {
+function journal(report, error, flags) {
   const dir = join(rootDir, '.agent')
   const info = lstatSync(dir, { throwIfNoEntry: false })
   if (!info) return
@@ -24,12 +24,19 @@ function journal(report, error) {
   const git = spawnSync('git', ['rev-parse', '--verify', 'HEAD'], { cwd: rootDir, encoding: 'utf8' })
   const { suite, platform, model, binary_sha256, engine_sha256, fixture_revision, runs } = report
   // Keep the journal bounded and free of raw responses, paths and error messages.
+  const metrics = ['task', 'pass', 'queries', 'output_bytes', 'arm', 'mode', 'round',
+    'llm_turns', 'input_tokens', 'uncached_input_tokens', 'output_tokens', 'wall_ms']
+  const results = runs.map(row =>
+    Object.fromEntries(metrics.filter(key => Object.hasOwn(row, key)).map(key => [key, row[key]])))
   const evidence = { suite, platform, model, build_id: report.build_id, binary_sha256, engine_sha256, fixture_revision,
-    complete: report.complete, attempts: runs.length, passed: runs.filter(r => r.pass).length,
+    requested_suite: flags.suite, requested_task: flags.task ?? 'all',
+    complete: report.complete, results, attempts: runs.length, passed: runs.filter(r => r.pass).length,
     failed: [...new Set(runs.filter(r => !r.pass).map(r => r.task))], error: error?.code ?? error?.name }
   const entry = { type: 'experiment', ts: new Date().toISOString(),
     commit: git.status === 0 ? git.stdout.trim() : null, evidence,
     invalidated_when: 'Recheck when either executable, fixture revision, platform or model changes.' }
+  if (sameExperiment(dir, entry)) return
+  entry.summary = `${suite ?? 'Evaluation'} ${error ? 'failed' : 'finished'} with ${evidence.passed} of ${runs.length} attempts passing.`
   appendFileSync(join(dir, 'journal.jsonl'), JSON.stringify(entry) + '\n', {
     mode: 0o600, flag: constants.O_CREAT | constants.O_WRONLY | constants.O_APPEND | constants.O_NOFOLLOW | constants.O_NONBLOCK
   })
@@ -175,21 +182,7 @@ async function smoke(binary, work, name, base, task) {
   return { task: name, pass: true, queries: results.length, output_bytes: bytes.reduce((a,b) => a+b, 0) }
 }
 
-async function main(report) {
-  const { values: flags } = parseArgs({
-    options: {
-      smoke: { type: 'boolean' }, run: { type: 'boolean' },
-      binary: { type: 'string' }, task: { type: 'string' },
-      suite: { type: 'string', default: 'core' },
-      mode: { type: 'string', default: 'cold' },
-      model: { type: 'string', default: 'gpt-6-astra' },
-      rounds: { type: 'string', default: '1' },
-      timeout: { type: 'string', default: '120' },
-      out: { type: 'string' }, baseline: { type: 'string' },
-      'write-baseline': { type: 'boolean' }
-    }
-  })
-
+async function main(report, flags) {
   const rounds = Number(flags.rounds), timeout = Number(flags.timeout)
   assert(flags.run !== flags.smoke, 'Choose --smoke or --run')
   assert(Number.isInteger(rounds) && rounds > 0 && rounds <= 100, '--rounds must be 1..100')
@@ -209,7 +202,7 @@ async function main(report) {
   const out = (flags.out || flags.run) ? resolve(flags.out ?? 'eval/runs/' + Date.now() + '.json') : null
   assert(out !== reference && out !== target, 'Use --write-baseline to replace a baseline')
   Object.assign(report, { suite: flags.run ? 'vif-agent-v1' : 'vif-smoke-v1',
-    platform: platform() + '-' + arch(), model: flags.run ? flags.model : 'offline' })
+    platform: localPlatform, model: flags.run ? flags.model : 'offline' })
   const binary = realpathSync(flags.binary ?? ['build/vif', '.build/vif', './vif'].find(existsSync) ?? './vif')
   const hashes = binaryHashes(binary)
   Object.assign(report, hashes, { fixture_revision: fixtureRevision(), vif: version(binary),
@@ -306,6 +299,7 @@ async function main(report) {
     // An update during a trial invalidates its provenance. Leave the partial
     // report on disk, and never promote it to a reference.
     assert.deepEqual(binaryHashes(binary), hashes, 'Executable pair changed during evaluation')
+    assert.equal(fixtureRevision(), report.fixture_revision, 'Evaluation files changed during the run')
     report.complete = true
     if (out) writeFileSync(out, json(report))
     if (write) writeBaseline(target, report)
@@ -318,13 +312,27 @@ async function main(report) {
   }
 }
 
+const { values: flags } = parseArgs({
+  options: {
+    smoke: { type: 'boolean' }, run: { type: 'boolean' },
+    binary: { type: 'string' }, task: { type: 'string' },
+    suite: { type: 'string', default: 'core' },
+    mode: { type: 'string', default: 'cold' },
+    model: { type: 'string', default: 'gpt-6-astra' },
+    rounds: { type: 'string', default: '1' },
+    timeout: { type: 'string', default: '120' },
+    out: { type: 'string' }, baseline: { type: 'string' },
+    'write-baseline': { type: 'boolean' }, 'no-journal': { type: 'boolean' }
+  }
+})
+
 const report = { complete: false, runs: [] }
 let failure
 try {
-  await main(report)
+  await main(report, flags)
 } catch (error) {
   failure = error
   throw error
 } finally {
-  journal(report, failure)
+  if (!flags['no-journal']) journal(report, failure, flags)
 }

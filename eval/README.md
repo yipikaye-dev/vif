@@ -1,6 +1,6 @@
 # Evaluate Vif
 
-Run commands from the repository root with Node.js 18.18 or newer. The offline checks require a local build with both binaries in the same directory. They use generated fixtures and loopback servers. No account or API key is required.
+Run commands from the repository root with Node.js 22.12 or newer (see `.node-version`). The offline checks require a local build with both binaries in the same directory. They use generated fixtures and loopback servers. No account or API key is required.
 
 ## Offline checks
 
@@ -16,31 +16,38 @@ The smoke suite checks eight tasks covering code, logs, documentation and a fail
 
 ### Gate an offline run
 
-[The reference](baseline.json) records the eight smoke tasks for the macOS arm64
-Vif 0.6.7 build `34b3a0a9480d`. Keep that launcher and its sibling `vifd`
-together. Use a new output filename for each run.
+[The reference](baseline.json) records eight smoke tasks on macOS arm64
+with Vif 0.6.7 build `fc9caea4ad28`. Before any edits, save
+`pre_loop_sha=$(git rev-parse HEAD)` outside the checkout. Use a fresh
+report filename each time.
 
 ```sh
-node eval/run.mjs --binary build/vif --smoke --suite agent --out eval/runs/candidate.json
-node eval/gate.mjs --binary build/vif eval/runs/candidate.json
+node eval/run.mjs --binary build/vif --smoke --suite agent --no-journal --out eval/runs/candidate.json
+node eval/gate.mjs --binary build/vif --base "$pre_loop_sha" eval/runs/candidate.json
 ```
 
-The gate verifies both executable hashes, platform, model, generated fixtures
-and runner revision. Each task must pass without increasing its query count
-or MCP response bytes. These offline checks use no model allowance.
+Use `--binary` to verify the reported launcher and companion engine against
+the files on disk. Rebuilds may change both hashes. The only way to omit
+`--binary` is `--same-binary`, which requires both hashes to match the
+reference. Combine the flags to check all three pairs.
 
-A rebuild can change the engine hash. To check repeatability on a different
-approved pair, generate a separate reference and gate a second run against it.
+The fixture revision hashes `eval/fixtures.mjs`, `eval/run.mjs`, `eval/report.mjs`
+and `eval/agent.mjs` in order with SHA-256. Each file contributes its
+repository-relative path, NUL, decimal byte length, NUL and raw bytes.
+The revision, suite, platform, model and task set must match. Every task
+must pass without increasing its query count or MCP response bytes. Offline
+checks use no model allowance. Paid comparisons check each arm, mode and
+round separately.
 
-```sh
-node eval/run.mjs --binary build/vif --smoke --suite agent --write-baseline --baseline eval/runs/local.json
-node eval/run.mjs --binary build/vif --smoke --suite agent --out eval/runs/repeat.json
-node eval/gate.mjs --binary build/vif --baseline eval/runs/local.json eval/runs/repeat.json
-```
+The gate checks the working tree, index and committed changes from the
+specified ancestor through the current commit. Without `--base`, it requires
+a local `origin/main` ref that is an ancestor. Only use
+`--allow-protected-changes` for approved edits. Source archives require
+`--allow-no-git` without a base. Use `--no-journal` for read-only runs.
 
-Only use `--write-baseline` without `--baseline FILE` to replace the checked-in
-reference after review. Never edit its measurements by hand. Paid evaluations
-require a separate baseline file and compare each arm, mode and round.
+Use `--write-baseline --baseline FILE` on a full run to generate a separate
+reference. Only omit `--baseline FILE` to replace the approved offline
+reference after review. Never edit measurements by hand.
 
 ### Debug evidence probe
 

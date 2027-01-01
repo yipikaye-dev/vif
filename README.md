@@ -34,6 +34,12 @@ vif doctor
 vif demo
 ```
 
+To also skip the website’s download event, send the DNT header with the request.
+
+```sh
+curl -fsSL -H 'DNT: 1' https://vif.yipikaye.dev/install.sh | DO_NOT_TRACK=1 sh
+```
+
 The hosted installer targets Apple Silicon. Keep `vif` and `vifd` in the same directory. Release packages also cover Linux arm64 and x86-64. You can [verify a release manually](packaging/README.md) or [build from source](#build-from-source).
 
 `vif demo` runs offline with synthetic data. Here is the application error it keeps from a 5,471-token trace.
@@ -121,7 +127,7 @@ cmake --install build --component vif --prefix "$HOME/.local"
 
 See [build and test instructions](CONTRIBUTING.md#build-and-test) for the complete offline suite. A good first contribution is to [add a command filter in five minutes](CONTRIBUTING.md#add-a-cli-filter-in-5-minutes-zero-c-required) using TOML and a small input/output fixture.
 
-[Releases](https://github.com/yipikaye-dev/vif/releases) · [Changelog](CHANGELOG.md) · [Update settings](docs/queries.md#automatic-updates) · [Report a vulnerability](SECURITY.md#report-a-vulnerability)
+[v0.6.7 release files](https://github.com/yipikaye-dev/vif/releases) · [Changelog](CHANGELOG.md) · [Update settings](docs/queries.md#automatic-updates) · [Report a vulnerability](SECURITY.md#report-a-vulnerability)
 
 ## License
 

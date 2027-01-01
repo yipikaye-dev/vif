@@ -10,4 +10,6 @@
 .DS_Store
 
 /sdk/python/__pycache__/
+
+# Private engineering contract and append-only experiment history
 /.agent/

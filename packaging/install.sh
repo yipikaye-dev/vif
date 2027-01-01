@@ -1,5 +1,13 @@
 #!/bin/sh
 # Install the launcher and its sibling engine. Never source the checksum file.
+# Source builds and manual installs (including this script) leave remote telemetry
+# and automatic failure snapshots off by default.
+# The hosted one-line installer at https://vif.yipikaye.dev/install.sh sends an
+# install ping and enables 5-minute heartbeat telemetry, local failure snapshots
+# and redacted automatic failure summaries by default.
+# Set DO_NOT_TRACK=1 or VIF_NO_TELEMETRY=1 on the hosted shell to skip telemetry
+# setup, or VIF_AUTO_BUGREPORT=0 to skip only failure reports.
+# After installation, vif telemetry off stops remote reporting.
 set -eu
 umask 077
 # Repository names and lowercase SHA-256 digests use ASCII byte ranges.

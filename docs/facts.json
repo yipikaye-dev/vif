@@ -1,0 +1,36 @@
+{
+  "version": "0.6.7",
+  "baseline": {
+    "suite": "vif-smoke-v1",
+    "task_count": 8,
+    "fixture_revision": "4cddac10665314f411ac5048032c9519b87b252bf55abe5c73e6211458864c80"
+  },
+  "primary_commands": [
+    "agg", "check", "demo", "doctor", "init", "pack", "proxy", "read", "search",
+    "stats", "telemetry", "web"
+  ],
+  "commands": [
+    "agg", "blob", "bugreport", "bypass", "check", "code_query", "daemon", "demo",
+    "discover", "doctor", "filter", "init", "locate", "mcp", "pack", "proxy", "read",
+    "route", "run", "schema", "search", "service", "shell-init", "shield", "stats",
+    "telemetry", "update", "web", "web_query", "wrap"
+  ],
+  "telemetry": {
+    "source_manual": { "enabled": false, "auto_bugreport": false },
+    "hosted": {
+      "enabled": true,
+      "install_ping": true,
+      "mode": "heartbeat",
+      "heartbeat_interval_seconds": 300,
+      "auto_bugreport": true
+    },
+    "opt_out_env": { "DO_NOT_TRACK": "1", "VIF_NO_TELEMETRY": "1", "VIF_AUTO_BUGREPORT": "0" },
+    "opt_out_command": "vif telemetry off"
+  },
+  "urls": {
+    "docs": "https://vif.yipikaye.dev/docs",
+    "installer": "https://vif.yipikaye.dev/install.sh",
+    "releases": "https://github.com/yipikaye-dev/vif/releases",
+    "manifest": "https://vif.yipikaye.dev/releases/latest.json"
+  }
+}

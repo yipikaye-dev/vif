@@ -53,9 +53,9 @@
   "suite": "vif-smoke-v1",
   "platform": "darwin-arm64",
   "model": "offline",
-  "binary_sha256": "ae037a3fcf4ee05b440050351e6824972153844213fc5e97985f299c61d906bd",
-  "engine_sha256": "8867908b0b4275e9259b1de451009e2993e6a5293cc21d39cf40dbe5a19be694",
-  "fixture_revision": "3ee7d63f046c5b5c80fbfd2c1221e16728578ecc91234b2a4cfb537da56ad947",
+  "binary_sha256": "2f66281ce20af82d423b682cc0db6d486aa72447f4ed1a474e75fbdef17f11f2",
+  "engine_sha256": "2d8019ceac90683694dba5d48c2f9cfe8ffadf5b6e46292b6b70a655f1da5e73",
+  "fixture_revision": "4cddac10665314f411ac5048032c9519b87b252bf55abe5c73e6211458864c80",
   "vif": "vif 0.6.7",
-  "build_id": "34b3a0a9480d"
+  "build_id": "fc9caea4ad28"
 }

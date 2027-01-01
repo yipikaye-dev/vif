@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {test} from 'node:test'
 
-const fields=['CMakeLists.txt','packaging/install.sh','packaging/vif.rb','README.md','docs/queries.md','packaging/README.md']
+const fields=['CMakeLists.txt','packaging/install.sh','packaging/vif.rb','README.md','docs/queries.md','docs/facts.json','packaging/README.md']
 function fixture(t) {
   const cwd=mkdtempSync(join(tmpdir(),'vif bump '))
   t.after(()=>rmSync(cwd,{recursive:true,force:true}))
@@ -38,6 +38,7 @@ test('version bump keeps stable, beta and release metadata synchronized without 
     assert.ok(read('packaging/install.sh').includes('\nversion='+target+'\n'))
     assert.ok(read('packaging/vif.rb').includes('version "'+target+'"'))
     assert.ok(read('packaging/README.md').includes('vif-'+target+'-macos-arm64.tar.gz'))
+    assert.equal(JSON.parse(read('docs/facts.json')).version,target)
     assert.ok(read('docs/queries.md').includes('vif v'+target+' query guide'))
     assert.ok(read('README.md').includes('Vif '+target+' is'))
     assert.ok(read('README.md').includes(history))

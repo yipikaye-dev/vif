@@ -13,7 +13,7 @@ cd "$(dirname "$0")/.."
 old=$(sh packaging/version.sh) || die 'invalid release version in CMakeLists.txt'
 core=${version%%-*}
 suffix=${version#"$core"}
-files='CMakeLists.txt packaging/install.sh packaging/vif.rb README.md docs/queries.md packaging/README.md'
+files='CMakeLists.txt packaging/install.sh packaging/vif.rb README.md docs/queries.md docs/facts.json packaging/README.md'
 for file in $files; do
     [ -f "$file" ] && [ ! -L "$file" ] || die "expected regular file: $file"
     grep -qF "$old" "$file" || [ "$file" = CMakeLists.txt ] || die "missing $old in $file"
@@ -52,6 +52,7 @@ for file in $files; do
         packaging/vif.rb) edit="s/^  version .*/  version \"$version\"/" ;;
         README.md) edit="/^Vif $pattern /s/$pattern/$version/; /\[v$pattern release files\]/s/$pattern/$version/" ;;
         docs/queries.md) edit="/^# vif v$pattern /s/$pattern/$version/; /prints .vif $pattern./s/$pattern/$version/" ;;
+        docs/facts.json) edit="/^  \"version\":/s/$pattern/$version/" ;;
         packaging/README.md) edit="s/$pattern/$version/g" ;;
     esac
     sed "$edit" "$stage/old/$file" > "$stage/new/$file"
