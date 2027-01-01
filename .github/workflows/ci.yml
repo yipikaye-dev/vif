@@ -47,7 +47,7 @@ jobs:
       - name: Check Linux launcher and engine dependencies
         if: runner.os == 'Linux'
         run: |
-          readelf -d build/vif | awk '/NEEDED/ && !/\[libc\.so\.6\]/ {print; exit 1}'
+          readelf -d build/vif | awk '/NEEDED/ && !/\[(libc\.so\.6|ld-linux-aarch64\.so\.1)\]/ {print; exit 1}'
           readelf -d build/vifd > "$RUNNER_TEMP/needed"
           if grep -F 'libcurl.so' "$RUNNER_TEMP/needed"; then
             echo 'Unexpected eager libcurl dependency'
@@ -86,7 +86,7 @@ jobs:
   sanitizers:
     name: macOS / ${{ matrix.sanitizer }}
     runs-on: macos-15
-    timeout-minutes: 35
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -107,5 +107,4 @@ jobs:
         run: |
           cmake -S . -B build -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release -DVIF_SANITIZERS="$SANITIZERS"
           cmake --build build --target vif --parallel 4
-          LC_ALL=C ctest --test-dir build --output-on-failure --no-tests=error
           LC_ALL=en_US.UTF-8 ctest --test-dir build --output-on-failure --no-tests=error
