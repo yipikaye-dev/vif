@@ -184,7 +184,7 @@ void image(Report& report, const fs::path& path, bool client) {
             if (lib.find("libasan.")==0 || lib.find("libtsan.")==0 || lib.find("libubsan.")==0 ||
                 lib.find("libm.")==0 || lib.find("libgcc_s.")==0) return false;
 #endif
-            return lib.find("libc.")!=0;});
+            return lib.find("libc.")!=0 && lib.find("ld-linux-")!=0;});
 #endif
 #if defined(__aarch64__)
         const bool wrong_arch = bin.arch!="arm64";
