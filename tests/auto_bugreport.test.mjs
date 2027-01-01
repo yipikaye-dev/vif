@@ -20,11 +20,12 @@ const read=file=>JSON.parse(readFileSync(file,'utf8'))
 const permissions=file=>statSync(file).mode&0o777
 
 async function until(message,condition) {
-  for(let i=0;i<250;i++) {
+  const deadline=performance.now()+8000
+  do {
     const result=await condition()
     if(result)return result
     await delay(20)
-  }
+  } while(performance.now()<deadline)
   assert.fail('Timed out waiting for '+message)
 }
 
@@ -76,6 +77,13 @@ async function fixture(t,{remote=false,xdg=true,reply}={}) {
   }
   const json=async(...args)=>JSON.parse((await run(...args)).stdout)
   const status=()=>json(['telemetry','status'])
+  // The ledger is atomically published. Poll it locally, then verify the
+  // public status command once instead of spawning hundreds of processes.
+  async function counter(field,expected) {
+    const path=join(dir,'.limits')
+    await until(field+' = '+expected,()=>existsSync(path)&&read(path)[field]===expected)
+    assert.equal((await status())['auto_reports_'+field],expected)
+  }
   const fail=code=>run(['check','--','/bin/sh','-c','echo OUTPUT_CANARY >&2; exit '+code,
                          'ARG_CANARY',secret,join(cwd,file)],code)
   const files=()=>existsSync(dir)?readdirSync(dir).filter(f=>/^report-\d{20}\.json$/.test(f)).sort()
@@ -93,7 +101,7 @@ async function fixture(t,{remote=false,xdg=true,reply}={}) {
       assert.doesNotMatch(JSON.stringify([other,body.batch]),canary)
     }
   }
-  return {proxies,env,dir,log,file,cwd,run,json,status,fail,files,reports,waitReports,verifyTraffic,server,captures}
+  return {proxies,env,dir,log,file,cwd,run,json,status,counter,fail,files,reports,waitReports,verifyTraffic,server,captures}
 }
 
 function verifyAuto(record) {
@@ -257,7 +265,7 @@ test('a warm daemon honors automatic reporting consent per request',async t=>{
   const p=verifyAuto(record)
   assert.equal(p.exit_code,1)
   assert.equal(p.component,'daemon')
-  await until('delivery recorded',async()=>(await c.status()).auto_reports_sent===1)
+  await c.counter('sent',1)
   assert.equal((await c.status()).auto_reports_suppressed,0)
   assert.equal(c.files().length,1)
   c.verifyTraffic()
@@ -321,7 +329,7 @@ test('ten distinct exits exhaust the rolling hour, and the eleventh accepted sna
   const bystander=join(c.dir,'notes.json')
   writeFileSync(bystander,'{}',{mode:0o600})
   await c.fail(99)
-  await until('hourly cap',async()=>(await c.status()).auto_reports_suppressed===1)
+  await c.counter('suppressed',1)
   assert.deepEqual(c.files(),before)
   age(c,3601)
   await c.fail(99)
@@ -360,10 +368,13 @@ test('proxy upstream errors trigger one report per HTTP status and leave 429s al
   const input=[{role:'user',content:'PROMPT_CANARY '+c.file},response(secret,'CALL_CANARY')]
   const headers={authorization:'Bearer '+secret}
   assert.equal((await proxy.post('/v1/messages',{messages:[]},headers)).status,429)
-  for(let n=0;n<2;n++)assert.equal((await proxy.post('/v1/responses',{input},headers)).status,503)
+  const repeats=12
+  const unavailable=async()=>assert.equal((await proxy.post('/v1/responses',{input},headers)).status,503)
+  await unavailable()
+  await Promise.all(Array.from({length:repeats},unavailable))
   assert.equal((await proxy.post('/v1/chat/completions',{messages:[]},headers)).status,500)
   await c.waitReports(2)
-  await until('one suppression',async()=>(await c.status()).auto_reports_suppressed===1)
+  await c.counter('suppressed',repeats)
   const results=c.reports().map(verifyAuto)
   assert.deepEqual(results.map(p=>p.http_status).sort(),[500,503])
   for(const p of results) {
@@ -415,7 +426,7 @@ test('stalled and offline collectors never delay a failing command or discard it
   assert.equal(c.files().length,1)
   assert.equal(verifyAuto(c.reports()[0]).exit_code,31)
   waiting.end('{"status":1}')
-  await until('delivery',async()=>(await c.status()).auto_reports_sent===1)
+  await c.counter('sent',1)
   c.server.closeAllConnections()
   c.server.close()
   await c.fail(32)
@@ -443,7 +454,7 @@ test('a stalled proxy report leaves the next upstream response free to complete'
   assert.deepEqual(JSON.parse(result.text),{ok:true})
   assert.equal(waiting.destroyed,false,'proxy waited for report timeout')
   waiting.end('{"status":1}')
-  await until('proxy report sent',async()=>(await c.status()).auto_reports_sent===1)
+  await c.counter('sent',1)
   assert.equal(c.reports().length,1)
   c.verifyTraffic()
 })

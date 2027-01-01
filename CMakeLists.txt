@@ -294,6 +294,9 @@ if(BUILD_TESTING)
       # Instrumented child processes are expensive. Limit concurrent test files,
       # not concurrent clients in the daemon/proxy stress test.
       set(node_options --test-concurrency=3)
+      if(VIF_SANITIZERS STREQUAL "thread" AND VIF_TSAN_SHARD)
+        list(APPEND node_options "--test-shard=${VIF_TSAN_SHARD}")
+      endif()
       set(sanitized_build 1)
     endif()
     add_test(NAME vif-integration

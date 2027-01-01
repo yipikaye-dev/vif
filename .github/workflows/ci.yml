@@ -83,10 +83,17 @@ jobs:
             VIF_NO_DAEMON="$bypass" "$RUNNER_TEMP/vif/bin/vif" read examples/workers.log | cmp - examples/workers.log
           done
 
+      # Share the slow, process-heavy TSan suite across the four existing
+      # Apple Silicon runners. Each file runs once, with its stress tests intact.
+      - name: Run TSan integration shard
+        if: runner.os == 'macOS'
+        timeout-minutes: 14
+        run: bash .github/tsan.sh ${{ matrix.pdf == 'ON' && '3' || '4' }}
+
   sanitizers:
     name: macOS / ${{ matrix.sanitizer }}
     runs-on: macos-15
-    timeout-minutes: 20
+    timeout-minutes: 23
     strategy:
       fail-fast: false
       matrix:
@@ -101,14 +108,16 @@ jobs:
       - run: |
           brew install pkgconf pcre2 openssl@3 ripgrep zstd
           echo "$(brew --prefix openssl@3)/bin" >> "$GITHUB_PATH"
-      - name: Build instrumented binaries
+      - name: Build ASan and UBSan binaries
+        if: matrix.sanitizer != 'thread'
         timeout-minutes: 5
-        env:
-          SANITIZERS: ${{ matrix.sanitizer }}
         run: |
-          cmake -S . -B build -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release -DVIF_SANITIZERS="$SANITIZERS"
+          cmake -S . -B build -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release -DVIF_SANITIZERS=address,undefined
           cmake --build build --target vif --parallel 4
-      # Stream TAP progress so a stalled child is visible before the outer timeout.
-      - name: Run instrumented tests
-        timeout-minutes: 12
+      - name: Run ASan and UBSan tests
+        if: matrix.sanitizer != 'thread'
+        timeout-minutes: 10
         run: LC_ALL=en_US.UTF-8 ctest --test-dir build --no-tests=error -V
+      - name: Run TSan integration shard and native tests on shard 1
+        timeout-minutes: 14
+        run: bash .github/tsan.sh ${{ matrix.sanitizer == 'thread' && '1' || '2' }}

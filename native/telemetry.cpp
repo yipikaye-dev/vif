@@ -271,8 +271,10 @@ public:
         if (sender.joinable()) sender.join();
     }
     void push(Job job) {
-        std::unique_lock lock(mutex,std::try_to_lock);
-        if (!lock || pending.size()>=128) return;
+        // Only queue bookkeeping runs under this mutex. A simultaneous pop
+        // must not drop a duplicate before the report limiter can count it.
+        std::lock_guard lock(mutex);
+        if (closing || pending.size()>=128) return;
         if (!sender.joinable()) sender=std::thread([this]{try{work();}catch(...){}});
         pending.emplace_back(std::move(job));
         ready.notify_one();
