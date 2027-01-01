@@ -91,8 +91,9 @@ test('interactive defaults preview global instructions and a hook, but require c
   writeFileSync(file, '# Existing instructions\n')
   const plan = interactive(context, '\n\n\n', '--dry-run')
   assert.match(plan, /Detected claude \(home\)/)
+  assert.ok(plan.includes('Agent (all/codex/claude/cursor) [claude]'))
   assert.match(plan, /Scope .*\[global\]/)
-  assert.match(plan, /Install .*PreToolUse .*\[Y\/n\]/)
+  assert.ok(plan.includes('Auto-route shell commands through Vif? [Y/n]'))
   assert.match(plan, /Would update .*CLAUDE\.md/)
   assert.match(plan, /Would create .*settings\.json/)
   assert.doesNotMatch(plan, /Apply these changes/)
@@ -103,12 +104,39 @@ test('interactive defaults preview global instructions and a hook, but require c
   assert.match(readFileSync(file, 'utf8'), /BEGIN vif/)
   assert.match(readFileSync(settings, 'utf8'), /route --format claude/)
   const uninstall = interactive(context, '\n\n\ny\n', '--uninstall')
-  assert.match(uninstall, /Remove .*PreToolUse .*\[y\/N\]/)
+  assert.ok(uninstall.includes('Remove Vif shell command routing? [y/N]'))
   assert.equal(readFileSync(file, 'utf8'), '# Existing instructions\n')
   assert.equal(existsSync(settings), true)
   interactive(context, 'yes\n', '--global', '--claude', '--with-hook', '--uninstall')
   assert.equal(existsSync(settings), false)
   assert.deepEqual(readdirSync(cwd), [])
+})
+
+test('interactive setup defaults to all detected agents and confirms the whole plan once', {skip:noPython}, t => {
+  const context = setup(t)
+  const {cwd, home} = context
+  mkdirSync(join(home, '.codex'))
+  mkdirSync(join(cwd, '.claude'))
+  const output = interactive(context, '\n\n\ny\n')
+  assert.ok(output.includes('Agent (all/codex/claude/cursor) [all]'))
+  assert.ok(output.includes('Auto-route shell commands through Vif? [Y/n]'))
+  assert.equal(output.split('Apply these changes?').length, 2)
+  const files = ['.codex/AGENTS.md', '.codex/hooks.json', '.claude/CLAUDE.md', '.claude/settings.json']
+  for (const file of files) assert.ok(existsSync(join(home, file)), file)
+  assert.deepEqual(readdirSync(cwd), ['.claude'])
+  interactive(context, 'y\n', '--all', '--global', '--uninstall')
+  for (const file of files) assert.equal(existsSync(join(home, file)), false, file)
+})
+
+test('interactive setup excludes Cursor from explicit global choices and counts', {skip:noPython}, t => {
+  const context = setup(t)
+  const {cwd, home} = context
+  mkdirSync(join(cwd, '.cursor'))
+  mkdirSync(join(home, '.claude'))
+  const plan = interactive(context, '\n\n', '--global', '--dry-run')
+  assert.ok(plan.includes('Agent (all/codex/claude) [claude]'))
+  assert.match(plan, /Would create .*CLAUDE\.md/)
+  assert.doesNotMatch(plan, /Would create .*AGENTS\.md|Would create .*vif\.mdc/)
 })
 
 test('interactive setup keeps global scope even when only project instructions are detected', {skip:noPython}, t => {
@@ -136,9 +164,10 @@ test('interactive Cursor setup uses project scope and skips the hook prompt', {s
   const context = setup(t)
   const {cwd, home} = context
   mkdirSync(join(home, '.cursor'))
-  const cursor = interactive(context, 'cursor\ny\n')
+  const cursor = interactive(context, '\ny\n')
   assert.match(cursor, /Detected cursor \(home\)/)
-  assert.doesNotMatch(cursor, /Scope|PreToolUse/)
+  assert.ok(cursor.includes('Agent (all/codex/claude/cursor) [cursor]'))
+  assert.doesNotMatch(cursor, /Scope|PreToolUse|Auto-route/)
   const rule = join(cwd, '.cursor', 'rules', 'vif.mdc')
   assert.match(readFileSync(rule, 'utf8'), /alwaysApply: true/)
   interactive(context, 'y\n', '--cursor', '--uninstall')

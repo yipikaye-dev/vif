@@ -3,7 +3,7 @@
 class Vif < Formula
   desc "Compact code, log and web context for coding agents"
   homepage "https://vif.yipikaye.dev"
-  version "0.6.6"
+  version "0.6.7"
 
   on_macos do
     depends_on arch: :arm64

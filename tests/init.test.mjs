@@ -50,12 +50,97 @@ for (const [args,markdown,hooks] of [
   assert.equal(existsSync(file),false)
 })
 
+const skipCursor='Skipped cursor (project-only; run vif init --cursor inside a repo)'
+test('init --all detects project instructions globally and skips Cursor without touching the project',t=>{
+  const {cwd,home,run}=fixture(t)
+  for (const file of ['AGENTS.md','CLAUDE.md']) writeFileSync(join(cwd,file),'Project rules\n')
+  mkdirSync(join(cwd,'.cursor'))
+  const args=['--all','--global','--with-hook']
+  const preview=run([...args,'--dry-run'])
+  assert.ok(preview.split('\n').includes(skipCursor))
+  for (const dir of ['.codex','.claude','.cursor']) assert.equal(existsSync(join(home,dir)),false)
+  assert.ok(run(args).split('\n').includes(skipCursor))
+  const files=['.codex/AGENTS.md','.claude/CLAUDE.md','.codex/hooks.json','.claude/settings.json'].map(f=>join(home,f))
+  for (const file of files) assert.ok(preview.includes(read(file)))
+  block(read(files[0]))
+  block(read(files[1]))
+  assert.match(read(files[2]),/route --format codex/)
+  assert.match(read(files[3]),/route --format claude/)
+  const before=files.map(f=>statSync(f).ino)
+  run(['--all','--with-hook'])
+  run(['--all','--uninstall','--dry-run'])
+  assert.deepEqual(files.map(f=>statSync(f).ino),before)
+  run(['--all','--uninstall'])
+  for (const file of files) assert.equal(existsSync(file),false)
+  assert.equal(existsSync(join(home,'.cursor')),false)
+  for (const file of ['AGENTS.md','CLAUDE.md']) assert.equal(read(join(cwd,file)),'Project rules\n')
+  assert.deepEqual(readdirSync(join(cwd,'.cursor')),[])
+})
+
+test('init --all --project installs hooks only for Codex and Claude and restores user settings on uninstall',t=>{
+  const {cwd,home,runProject,agent,config}=fixture(t)
+  for (const dir of ['.codex','.cursor']) mkdirSync(join(home,dir))
+  mkdirSync(join(cwd,'.claude'))
+  const settings=join(cwd,'.claude/settings.local.json')
+  const prior={env:{KEEP:'user-setting'}}
+  writeFileSync(settings,JSON.stringify(prior))
+  const claude=join(cwd,'CLAUDE.md'), cursor=join(cwd,'.cursor/rules/vif.mdc')
+  runProject(['--all','--with-hook'])
+  for (const file of [agent,claude,cursor]) block(read(file))
+  assert.match(read(config),/route --format codex/)
+  assert.match(read(settings),/route --format claude/)
+  assert.deepEqual(readdirSync(join(cwd,'.cursor')),['rules'])
+  runProject(['--all','--uninstall'])
+  for (const file of [agent,claude,cursor,config]) assert.equal(existsSync(file),false)
+  assert.deepEqual(JSON.parse(read(settings)),prior)
+  assert.deepEqual(readdirSync(join(home,'.codex')),[])
+  assert.deepEqual(readdirSync(join(home,'.cursor')),[])
+})
+
+test('init --all --project leaves a project with no detected agents alone',t=>{
+  const {cwd,runProject}=fixture(t)
+  runProject(['--all','--with-hook'])
+  assert.deepEqual(readdirSync(cwd),[])
+})
+
+test('init --all falls back to global Codex when only Cursor is detected',t=>{
+  const {cwd,home,run}=fixture(t)
+  mkdirSync(join(cwd,'.cursor'))
+  assert.ok(run(['--all']).includes(skipCursor))
+  block(read(join(home,'.codex/AGENTS.md')))
+  assert.equal(existsSync(join(home,'.claude')),false)
+  assert.equal(existsSync(join(home,'.cursor')),false)
+})
+
+test('init --all leaves Codex unconfigured when only Claude is detected',t=>{
+  const {cwd,home,run}=fixture(t)
+  writeFileSync(join(cwd,'CLAUDE.md'),'Project rules\n')
+  run(['--all'])
+  block(read(join(home,'.claude/CLAUDE.md')))
+  assert.equal(existsSync(join(home,'.codex')),false)
+})
+
+test('init --all checks every selected configuration before writing any files',t=>{
+  const {cwd,runProject,agent,config}=fixture(t)
+  mkdirSync(join(cwd,'.claude'))
+  const settings=join(cwd,'.claude/settings.local.json')
+  writeFileSync(agent,'Original instructions\n')
+  writeFileSync(settings,'{')
+  assert.match(runProject(['--all','--with-hook'],1),/Invalid hooks configuration/)
+  assert.equal(read(settings),'{')
+  assert.equal(read(agent),'Original instructions\n')
+  assert.equal(existsSync(config),false)
+  assert.equal(existsSync(join(cwd,'CLAUDE.md')),false)
+})
+
 test('init dry-run previews new files exactly without creating files or directories',t=>{
   const {home,cwd,run}=fixture(t)
   const agent=join(home,'.codex','AGENTS.md'), config=join(home,'.codex','hooks.json')
   // Under Linux x86-64 emulation, Rosetta creates $HOME/.cache/rosetta
   // before main, even for --help. Compare against the same runtime baseline.
-  assert.match(run(['--help']),/Codex and Claude Code default to --global/)
+  const help=run(['--help'])
+  assert.match(help,/Codex and Claude Code default to --global/)
+  assert.match(help,/--all/)
   const original=readdirSync(home)
   const plans=run(['--with-hook','--dry-run'])
   assert.deepEqual(readdirSync(cwd),[])
@@ -200,7 +285,7 @@ test('invalid hook JSON never partially installs instructions or discards other 
 test('symlinks, hard links, unsupported combinations and unknown flags never write files',t=>{
   const {cwd,home,run,runProject,agent}=fixture(t)
   for(const args of [['--cursor','--with-hook'],['--global','--project'],
-      ['--codex','--claude'],['--codx']]) run(args,1)
+      ['--codex','--claude'],['--all','--codex'],['--cursor','--all'],['--codx']]) run(args,1)
   assert.deepEqual(readdirSync(cwd),[])
   const outside=join(home,'outside')
   writeFileSync(outside,'keep\n')
@@ -239,4 +324,22 @@ test('an identical manually configured hook stays in place through install and u
   assert.equal(read(config),JSON.stringify(manual))
   runProject(['--with-hook','--uninstall'])
   assert.equal(read(config),JSON.stringify(manual))
+})
+
+test('init --all defaults to Codex in an empty home', t=>{
+  const {home,run}=fixture(t)
+  run(['--all'])
+  block(read(join(home,'.codex/AGENTS.md')))
+  for (const dir of ['.claude','.cursor']) assert(!existsSync(join(home,dir)))
+})
+
+test('init --all --project with only Cursor detected installs instructions without hooks', t=>{
+  const {cwd,home,runProject}=fixture(t)
+  mkdirSync(join(home,'.cursor'))
+  runProject(['--all','--with-hook'])
+  const rules=join(cwd,'.cursor/rules/vif.mdc')
+  block(read(rules))
+  assert.deepEqual(readdirSync(cwd),['.cursor'])
+  runProject(['--all','--uninstall'])
+  assert(!existsSync(rules))
 })

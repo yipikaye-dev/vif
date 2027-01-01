@@ -2,7 +2,7 @@
 
 **Give your coding agent the failing line, its callers and the relevant tests in fewer tokens.**
 
-Vif 0.6.6 is a native CLI for macOS and Linux. Use it directly from Codex, Claude Code or Cursor. The optional local proxy trims repeated tool results before they reach your model.
+Vif 0.6.7 is a native CLI for macOS and Linux. Use it directly from Codex, Claude Code or Cursor. The optional local proxy trims repeated tool results before they reach your model.
 
 [Install](#install) · [Quick start](#quick-start) · [Docs](https://vif.yipikaye.dev/docs) · [Command reference](docs/queries.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
 
@@ -43,6 +43,8 @@ urllib.error.HTTPError: HTTP Error 429: Too Many Requests
 ## Quick start
 
 Choose your agent, then start a new session. Codex and Claude Code use personal instructions across projects by default. Run the Cursor command in your project.
+
+Use `vif init --all --dry-run` to preview setup for detected agents. Run `vif init --all` for global setup or `vif init --all --project` to include Cursor in this project. Interactive setup defaults to `all` when it detects multiple eligible agents.
 
 | Agent | Command | Instructions |
 | --- | --- | --- |

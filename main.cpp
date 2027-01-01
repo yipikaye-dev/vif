@@ -360,7 +360,7 @@ void usage() {
                  "vif shell-init zsh\n"
                  "vif service install|start|stop|restart|status|uninstall [--dry-run] [--label NAME] (see --help)\n"
                  "vif demo\n"
-                 "vif init [--interactive] [--codex|--claude|--cursor] [--global|--project] [--with-hook] [--dry-run] [--uninstall]\n"
+                 "vif init [--interactive] [--all|--codex|--claude|--cursor] [--global|--project] [--with-hook] [--dry-run] [--uninstall]\n"
                  "vif mcp [--slim] [--root DIRECTORY] [--log PATH] [--cache-dir DIR] [--allow-exec [--check-argv JSON_ARRAY]]\n"
                  "vif discover [--days N] [--project DIR] [--json]\n"
                  "vif shield test [FILE]\n"

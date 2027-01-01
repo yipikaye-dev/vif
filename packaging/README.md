@@ -4,9 +4,9 @@
 
 | Host | Archive |
 | --- | --- |
-| Apple Silicon | `vif-0.6.6-macos-arm64.tar.gz` |
-| Linux x86-64 | `vif-0.6.6-linux-x86_64.tar.gz` |
-| Linux arm64 | `vif-0.6.6-linux-arm64.tar.gz` |
+| Apple Silicon | `vif-0.6.7-macos-arm64.tar.gz` |
+| Linux x86-64 | `vif-0.6.7-linux-x86_64.tar.gz` |
+| Linux arm64 | `vif-0.6.7-linux-arm64.tar.gz` |
 
 ## Install a published release
 
@@ -23,17 +23,17 @@ vif --version --build-id
 
 The installer and packaged links default to `yipikaye-dev/vif`. To install from a different release location, pass `--repository owner/repo`. For local builds set `GITHUB_REPOSITORY=owner/repo` to generate matching links. The installer trusts the GitHub release for both files. For independent verification, provide a trusted lowercase digest with `--sha256 HEX` in place of the downloaded checksum.
 
-To verify a downloaded archive manually, run `shasum -a 256 -c vif-0.6.6-macos-arm64.tar.gz.sha256` in the download directory. On Linux use `sha256sum -c` with the matching filename.
+To verify a downloaded archive manually, run `shasum -a 256 -c vif-0.6.7-macos-arm64.tar.gz.sha256` in the download directory. On Linux use `sha256sum -c` with the matching filename.
 
 Automatic updates are off by default. To opt in after installation, run `vif update --auto on`. For a separate trusted release feed, append `--manifest-url URL`. Use `vif update --status --json` to verify the saved setting offline and `vif update --auto off` to disable it. See [automatic updates](../docs/queries.md#automatic-updates) for environment overrides.
 
 With all three release archives and their checksum files in `dist/`, run `sh packaging/formula.sh dist`. It verifies each digest before rendering the [Homebrew template](vif.rb) to `dist/vif.rb`. Test the formula in your tap before publishing it.
 
-## Release v0.6.6
+## Release v0.6.7
 
 Use `sh packaging/bump.sh X.Y.Z` or `sh packaging/bump.sh X.Y.Z-beta.N` from a checkout. The script checks and updates CMake, the installer, the Homebrew template and current release references, then prints a diff summary and the local commit, tag and packaging commands for review. Run `sh packaging/version.sh` to see the full version. CMake keeps the numeric project version separate from the optional beta suffix.
 
-After packaging, run `node packaging/manifest.mjs dist/release-0.6.6` in the pinned checkout. This verifies the checksum sidecars and embedded launcher IDs, then writes `manifest.json` for the platforms present. The URLs refer to the intended release host. This command publishes nothing.
+After packaging, run `node packaging/manifest.mjs dist/release-0.6.7` in the pinned checkout. This verifies the checksum sidecars and embedded launcher IDs, then writes `manifest.json` for the platforms present. The URLs refer to the intended release host. This command publishes nothing.
 
 [The release workflow](../.github/workflows/release.yml) supports manual runs that produce test artifacts only. To publish, use an unused version tag matching CMake on a tested commit with a tracked, nonempty `LICENSE`. The workflow verifies the license and checksums, then publishes three tarballs, their SHA-256 files and the generated Homebrew formula. Beta tags create prereleases. Only the publication job has write access. A retry can finish a draft and leaves published releases alone.
 
@@ -43,7 +43,7 @@ Use an Apple Silicon machine with Xcode command line tools, CMake, Node.js, Pyth
 
 ```sh
 sh packaging/release.sh
-(cd dist && shasum -a 256 -c vif-0.6.6-macos-arm64.tar.gz.sha256)
+(cd dist && shasum -a 256 -c vif-0.6.7-macos-arm64.tar.gz.sha256)
 ```
 
 The C launcher links only libSystem. The C++ engine adds libc++, links PCRE2 statically and loads the Apple-supplied libcurl on first web or proxy use. Custom libcurl builds use their configured library. The script checks the architecture and library paths, strips both executables and verifies their ad hoc signatures. Local builds use ad hoc signing. The release job signs the two executables with Developer ID and waits for Apple notarization only when you configure all five secrets, `APPLE_CERTIFICATE_P12_BASE64`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_API_KEY_BASE64` (the App Store Connect .p8 key), `APPLE_API_KEY_ID` and `APPLE_API_ISSUER`. Otherwise the ad hoc signatures remain. A failed signing or notarization attempt stops the release. Standalone CLI binaries have no stapled ticket.
@@ -60,14 +60,14 @@ mkdir -p dist
 docker run --rm --platform "$platform" --env GITHUB_REPOSITORY --env VIF_BUILD_ID="$(git rev-parse HEAD)" \
   -v "$PWD:/src:ro" -v "$PWD/dist:/dist" \
   vif-release sh packaging/release.sh /build /dist
-(cd dist && sha256sum -c "vif-0.6.6-$target.tar.gz.sha256")
+(cd dist && sha256sum -c "vif-0.6.7-$target.tar.gz.sha256")
 ```
 
 The Alpine builder links both executables statically with musl so they also run on glibc hosts. The engine includes PCRE2, zstd and stock [libcurl](https://curl.se/download.html) built for HTTP(S) with OpenSSL, zlib and nghttp2. Keep the host CA bundle at `/etc/ssl/certs/ca-certificates.crt` or a CA directory at `/etc/ssl/certs` available for HTTPS. Review and update the image and pinned dependencies before distributing a release. Dynamic Linux builds defer system `libcurl.so.4` until the first web request.
 
 ## Verification
 
-Build from a clean commit. A Git checkout or `git archive <commit>` supplies the source revision. For an isolated builder without Git metadata, pass the full pinned commit as `VIF_BUILD_ID`. Both executables report its first 12 hex digits with `--build-id`. Verify the SHA-256 separately to check the actual archive bytes. `--version` alone still prints `vif 0.6.6`.
+Build from a clean commit. A Git checkout or `git archive <commit>` supplies the source revision. For an isolated builder without Git metadata, pass the full pinned commit as `VIF_BUILD_ID`. Both executables report its first 12 hex digits with `--build-id`. Verify the SHA-256 separately to check the actual archive bytes. `--version` alone still prints `vif 0.6.7`.
 
 Each build runs CTest before packaging, installs the CMake `vif` component into a staging directory and checks the extracted pair. Both binaries must report the expected version. The launcher must read the sample log with and without `VIF_NO_DAEMON=1`, pass `init --codex --dry-run` and run all eight offline MCP fixtures. The release workflow also runs the extracted pair on the host outside the Linux build container.
 

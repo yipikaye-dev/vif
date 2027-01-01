@@ -1,8 +1,8 @@
-# vif v0.6.6 query guide
+# vif v0.6.7 query guide
 
 [Install and connect vif](../README.md) · [Source and logs](#from-source-to-logs) · [Web](#from-web-pages-to-fields) · [Builds and tests](#optional-build-and-test-checks) · [Usage statistics](#local-usage-statistics) · [Output limits](#output-limits)
 
-The examples use a local build from the repository root. For an installed binary, substitute `"$HOME/.local/bin/vif"` for `./build/vif`. Check that `vif --version` prints `vif 0.6.6`. Use `vif schema` to inspect both read-only tool definitions.
+The examples use a local build from the repository root. For an installed binary, substitute `"$HOME/.local/bin/vif"` for `./build/vif`. Check that `vif --version` prints `vif 0.6.7`. Use `vif schema` to inspect both read-only tool definitions.
 
 ## Manual updates
 
@@ -37,7 +37,13 @@ Vif stores settings in `$XDG_CONFIG_HOME/vif/update.json` (default `~/.config/vi
 
 `vif init` defaults to `--codex --global`. Claude Code also defaults to global scope. Add `--project` to configure only the current directory. Cursor always uses project instructions.
 
-In a terminal, `vif init --interactive` suggests a detected agent. For Codex and Claude Code, Enter accepts global scope. At the install hook prompt `[Y/n]`, press Enter to include the [Bash router](#optional-bash-router) or type `n` or `no` to skip it. Check the proposed changes, then type `y` to apply them. Interactive removal keeps the hook unless you confirm its removal.
+Use `vif init --all --dry-run` to preview changes for detected agents. Vif checks for `.codex`, `.claude` and `.cursor` directories in the current directory and home, plus project `AGENTS.md` and `CLAUDE.md` files.
+
+- `vif init --all` sets up detected Codex and Claude Code installations globally. It skips Cursor and falls back to Codex if neither global agent is detected.
+- `vif init --all --project --with-hook` configures all detected agents in the current project. Cursor gets instructions only. If no agents are detected, choose one explicitly.
+- `vif init --all --uninstall` removes Vif instructions and managed hooks in the selected scope. Add `--project` for project setups.
+
+In a terminal, `vif init --interactive` suggests `all` for multiple eligible agents or the one detected agent. For Codex and Claude Code, Enter accepts global scope. At `Auto-route shell commands through Vif? [Y/n]`, press Enter to include the [Bash router](#optional-bash-router) or type `n` or `no` to skip it. Check the proposed changes, then type `y` to apply them. For a single agent, interactive removal keeps the hook unless you confirm its removal.
 
 | Agent | Project | Global |
 | --- | --- | --- |
@@ -54,7 +60,7 @@ vif init --codex --project --with-hook
 
 `--dry-run` previews changes without writing files. Rerun setup to update only the four lines between `<!-- BEGIN vif -->` and `<!-- END vif -->`. New Cursor rules use `alwaysApply: true`.
 
-To remove instructions, repeat the original agent and scope with `--uninstall`. Include `--project` for project setups created before 0.6.6. Scripted commands manage the hook only with `--with-hook`. For example, undo the project install above with `vif init --codex --project --with-hook --uninstall`.
+To remove instructions, repeat the original agent and scope with `--uninstall`. Include `--project` for project setups created before 0.6.6. Single-agent scripts manage the hook only with `--with-hook`. For example, undo the project install above with `vif init --codex --project --with-hook --uninstall`.
 
 For a trusted project, `--with-hook` merges a Bash `PreToolUse` command into [Codex hooks](https://developers.openai.com/codex/hooks/) at `.codex/hooks.json` or [Claude Code settings](https://code.claude.com/docs/en/settings) at `.claude/settings.local.json`. Global hooks use `~/.codex/hooks.json` or `~/.claude/settings.json`. Changed JSON files are reformatted with two-space indentation. Existing settings and other hooks are preserved. Review and trust the hook in the agent. The hook uses the resolved executable path, so rerun setup after moving the binary. Keep `vif` on the agent's `PATH` for commands the hook proposes.
 

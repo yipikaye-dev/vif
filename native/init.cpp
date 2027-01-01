@@ -2,6 +2,7 @@
 #include "resident.hpp"
 #include "route.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <iostream>
 #ifdef __APPLE__
@@ -29,8 +30,6 @@ string executable() {
 #endif
 }
 
-// Detection only suggests a default. Keep all writes behind the same
-// descriptor-relative checks as non-interactive setup.
 string ask(const string& prompt) {
     std::cout << prompt << ' ' << std::flush;
     string answer;
@@ -48,40 +47,50 @@ bool confirm(const string& prompt, bool default_yes = false) {
     }
 }
 
-void choose_setup(string& agent, string& scope, bool& hook, bool remove) {
-    if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO))
-        throw runtime_error("--interactive requires a terminal. Use --codex, --claude or --cursor for scripted setup.");
+// Snapshot detection before planning edits so creating files for one agent
+// cannot change which other agents are selected. Never follow config links.
+std::vector<string> detect_agents(bool interactive, const string& agent) {
     const auto home = std::getenv("HOME");
-    const string action = remove ? "Remove" : "Install";
-    std::cout << action << " vif instructions\n";
-    string preferred;
-    bool project_default = false;
-    auto exists = [](const fs::path& p) {
+    auto type = [](const fs::path& path) {
         std::error_code ec;
-        auto s = fs::symlink_status(p, ec);
-        return fs::is_regular_file(s) || fs::is_directory(s);
+        return fs::symlink_status(path, ec).type();
     };
-    const bool cursor_ok = scope != "global" && !hook;
+    std::vector<string> found;
     for (const string name : {"codex", "claude", "cursor"}) {
-        if (!agent.empty() && agent != name) continue;
-        if (name == "cursor" && !cursor_ok) continue;
+        if (!agent.empty() && agent != "all" && agent != name) continue;
         const auto dir = "." + name;
-        const bool project = exists(dir) || (name == "codex" && exists("AGENTS.md")) ||
-                             (name == "claude" && exists("CLAUDE.md"));
-        const bool global = home && home[0] == '/' && exists(fs::path(home) / dir);
+        const bool project = type(dir) == fs::file_type::directory ||
+            (name == "codex" && type("AGENTS.md") == fs::file_type::regular) ||
+            (name == "claude" && type("CLAUDE.md") == fs::file_type::regular);
+        const bool global = home && home[0] == '/' && type(fs::path(home) / dir) == fs::file_type::directory;
         if (!project && !global) continue;
-        std::cout << "Detected " << name << " (" << (project && global ? "project + home" :
-                                                     project ? "project" : "home") << ")\n";
-        if (preferred.empty() || (project && !project_default)) {
-            preferred = name;
-            project_default = project;
-        }
+        found.push_back(name);
+        if (interactive)
+            std::cout << "Detected " << name << " (" << (project && global ? "project + home" :
+                                                         project ? "project" : "home") << ")\n";
     }
-    if (preferred.empty()) preferred = "codex";
-    while (agent.empty()) {
-        string choice = ask(string("Agent (codex/claude") + (cursor_ok ? "/cursor" : "") + ") [" + preferred + "]");
-        if (choice.empty()) choice = preferred;
-        if (choice == "codex" || choice == "claude" || (cursor_ok && choice == "cursor")) agent = choice;
+    return found;
+}
+
+bool omit_cursor(std::vector<string>& agents) {
+    auto cursor = std::find(agents.begin(), agents.end(), "cursor");
+    if (cursor == agents.end()) return false;
+    agents.erase(cursor);
+    return true;
+}
+
+void choose_setup(string& agent, string& scope, bool hook, std::vector<string> choices) {
+    if (agent.empty()) {
+        const bool cursor_ok = scope != "global" && !hook;
+        if (!cursor_ok) omit_cursor(choices);
+        const string preferred = choices.empty() ? "codex" : choices.size() == 1 ? choices.front() : "all";
+        const string menu = cursor_ok ? "all/codex/claude/cursor" : "all/codex/claude";
+        while (agent.empty()) {
+            auto choice = ask("Agent (" + menu + ") [" + preferred + "]");
+            if (choice.empty()) choice = preferred;
+            if (choice == "all" || choice == "codex" || choice == "claude" ||
+                (cursor_ok && choice == "cursor")) agent = choice;
+        }
     }
     if (agent == "cursor") return;
     while (scope.empty()) {
@@ -89,7 +98,6 @@ void choose_setup(string& agent, string& scope, bool& hook, bool remove) {
         if (choice.empty()) break;
         if (choice == "global" || choice == "project") scope = choice;
     }
-    if (!hook) hook = confirm(action + " the optional Bash PreToolUse hook for vif route?", !remove);
 }
 
 // Keep path traversal descriptor-relative, including newly created parents.
@@ -284,15 +292,16 @@ int init_cli(int argc, char** argv) {
     for (int i = 2; i < argc; ++i) {
         const string arg = argv[i];
         if (arg == "--help" || arg == "-h") {
-            std::cout << "vif init [--interactive] [--codex|--claude|--cursor] [--global|--project] [--with-hook] [--dry-run] [--uninstall]\n"
+            std::cout << "vif init [--interactive] [--all|--codex|--claude|--cursor] [--global|--project] [--with-hook] [--dry-run] [--uninstall]\n"
                          "Defaults to Codex. Codex and Claude Code default to --global. Use --project for this directory.\n"
+                         "Use --all for detected agents. Global setup skips Cursor and falls back to Codex if needed.\n"
                          "Cursor supports project instructions only.\n"
-                         "Use --interactive in a terminal to choose an agent, review edits and confirm.\n"
-                         "Interactive setup suggests installing the optional Bash PreToolUse hook by default.\n"
-                         "For scripted setup, use --with-hook to also install or remove the hook.\n";
+                         "Use --interactive to review and confirm. It suggests all when multiple agents are detected.\n"
+                         "Press Enter to enable automatic shell routing for Codex and Claude Code.\n"
+                         "Use --with-hook to install or remove routing in scripts. --all --uninstall removes it too.\n";
             return 0;
         }
-        if (agent.empty() && (arg == "--codex" || arg == "--claude" || arg == "--cursor")) agent = arg.substr(2);
+        if (agent.empty() && (arg == "--all" || arg == "--codex" || arg == "--claude" || arg == "--cursor")) agent = arg.substr(2);
         else if (scope.empty() && (arg == "--project" || arg == "--global")) scope = arg.substr(2);
         else if (arg == "--with-hook") hook = true;
         else if (arg == "--interactive") interactive = true;
@@ -300,23 +309,52 @@ int init_cli(int argc, char** argv) {
         else if (arg == "--uninstall") remove = true;
         else throw runtime_error("Unexpected or conflicting init option " + arg);
     }
-    if (interactive) choose_setup(agent, scope, hook, remove);
+    if (interactive) {
+        if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO))
+            throw runtime_error("--interactive requires a terminal. Use --all, --codex, --claude or --cursor for scripted setup.");
+        std::cout << (remove ? "Remove" : "Install") << " vif instructions\n";
+    }
+    std::vector<string> agents;
+    if (interactive || agent == "all") agents = detect_agents(interactive, agent);
+    if (interactive) choose_setup(agent, scope, hook, agents);
     if (agent.empty()) agent = "codex";
     if (scope.empty()) scope = agent == "cursor" ? "project" : "global";
-    const bool global = scope == "global", cursor = agent == "cursor", claude = agent == "claude";
-    if (cursor && (global || hook)) throw runtime_error("Cursor supports project instructions only");
+    const bool global = scope == "global";
+    if (agent == "cursor" && (global || hook)) throw runtime_error("Cursor supports project instructions only");
+    if (agent != "all") {
+        agents = {agent};
+    } else {
+        if (global && omit_cursor(agents)) {
+            std::cout << "Skipped cursor (project-only; run vif init --cursor inside a repo)\n";
+        }
+        if (global && agents.empty()) agents.push_back("codex");
+        if (agents.empty()) {
+            std::cout << "No agents detected. Choose --codex, --claude or --cursor.\n";
+            return 0;
+        }
+        if (remove) hook = true;
+    }
+    const bool cursor_only = agents.size() == 1 && agents.front() == "cursor";
+    if (interactive && !hook && !cursor_only)
+        hook = remove ? confirm("Remove Vif shell command routing?") :
+                        confirm("Auto-route shell commands through Vif?", true);
     const char* home = std::getenv("HOME");
     if (global && (!home || home[0] != '/')) throw runtime_error("Expected an absolute HOME for --global");
     fs::path root = global ? fs::path(home) : fs::current_path();
     Descriptor dir(open(root.c_str(),O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC));
-    const fs::path config = claude ? ".claude" : ".codex";
+    // Validate every file before writing any of them. A malformed hook in
+    // the last agent must leave the earlier agents' instructions untouched.
     std::vector<Edit> edits;
-    edits.emplace_back(dir.get(),cursor ? fs::path(".cursor/rules/vif.mdc") :
-        (global ? config : fs::path{}) / (claude ? "CLAUDE.md" : "AGENTS.md"));
-    instructions(edits.back(),cursor,remove);
-    if (hook) {
-        edits.emplace_back(dir.get(),config / (claude ? (global ? "settings.json" : "settings.local.json") : "hooks.json"));
-        hooks(edits.back(),agent,remove,argv[0]);
+    for (const auto& name : agents) {
+        const bool cursor = name == "cursor", claude = name == "claude";
+        const fs::path config = claude ? ".claude" : ".codex";
+        edits.emplace_back(dir.get(),cursor ? fs::path(".cursor/rules/vif.mdc") :
+            (global ? config : fs::path{}) / (claude ? "CLAUDE.md" : "AGENTS.md"));
+        instructions(edits.back(),cursor,remove);
+        if (hook && !cursor) {
+            edits.emplace_back(dir.get(),config / (claude ? (global ? "settings.json" : "settings.local.json") : "hooks.json"));
+            hooks(edits.back(),name,remove,argv[0]);
+        }
     }
     auto target = [&](const Edit& e) {
         string path = (root/e.path).string();
@@ -340,7 +378,7 @@ int init_cli(int argc, char** argv) {
             std::cout << "No files changed.\n";
             return 0;
         }
-        // A user may have edited either file while reviewing the preview.
+        // A user may have edited a file while reviewing the preview.
         for (const auto& edit : edits) edit.verify(dir.get());
     }
     for (const auto& edit : edits) {

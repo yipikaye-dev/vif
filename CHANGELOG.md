@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.7
+
+- Set up detected agents together with `vif init --all`. Add `--project` to include Cursor. Use `--all --uninstall` in the same scope to remove Vif instructions and hooks.
+- Interactive setup suggests `all` for multiple detected agents and asks whether to route shell commands through Vif.
+
 ## 0.6.6
 
 - `vif init` now sets up Codex globally by default. Claude Code also defaults to global scope. Use `--project` to update or remove older project setups. Cursor stays project-only.
