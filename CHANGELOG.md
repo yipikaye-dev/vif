@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.8
+
+- With heartbeat reporting enabled, ordinary Vif commands in Codex Desktop now count toward estimated savings. Networked shells report directly. For offline shells, review and trust the optional global Codex hooks before using them.
+- Run `vif telemetry codex --` to include Vif calls from an explicit Codex CLI session when it exits. Reporting settings and the five-minute interval still apply. Estimates cover Vif commands only.
+- Fix macOS archive verification and preserve identical launchers during engine updates. Restore usage and proxy checks in `vif doctor`.
+
 ## 0.6.7
 
 - Set up detected agents together with `vif init --all`. Add `--project` to include Cursor. Use `--all --uninstall` in the same scope to remove Vif instructions and hooks.

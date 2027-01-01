@@ -2,7 +2,7 @@
 
 **Give your coding agent the failing line, its callers and the relevant tests in fewer tokens.**
 
-Vif 0.6.7 is a native CLI for macOS and Linux. Use it directly from Codex, Claude Code or Cursor. The optional local proxy trims repeated tool results before they reach your model.
+Vif 0.6.8 is a native CLI for macOS and Linux. Use it directly from Codex, Claude Code or Cursor. The optional local proxy trims repeated tool results before they reach your model.
 
 [Install](#install) · [Quick start](#quick-start) · [Docs](https://vif.yipikaye.dev/docs) · [Command reference](docs/queries.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
 
@@ -129,7 +129,7 @@ cmake --install build --component vif --prefix "$HOME/.local"
 
 See [build and test instructions](CONTRIBUTING.md#build-and-test) for the complete offline suite. A good first contribution is to [add a command filter in five minutes](CONTRIBUTING.md#add-a-cli-filter-in-5-minutes-zero-c-required) using TOML and a small input/output fixture.
 
-[v0.6.7 release files](https://github.com/yipikaye-dev/vif/releases) · [Changelog](CHANGELOG.md) · [Update settings](docs/queries.md#automatic-updates) · [Report a vulnerability](SECURITY.md#report-a-vulnerability)
+[v0.6.8 release files](https://github.com/yipikaye-dev/vif/releases) · [Changelog](CHANGELOG.md) · [Update settings](docs/queries.md#automatic-updates) · [Report a vulnerability](SECURITY.md#report-a-vulnerability)
 
 ## License
 
