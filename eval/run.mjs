@@ -1,42 +1,58 @@
 import assert from 'node:assert/strict'
 import { parseArgs } from 'node:util'
-import { createHash } from 'node:crypto'
+import { fileURLToPath } from 'node:url'
+import { binaryHashes, fixtureRevision, gate, reference } from './gate.mjs'
 import { join, resolve, dirname, delimiter } from 'node:path'
 import { tmpdir, arch, platform } from 'node:os'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync,
+  readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { once } from 'node:events'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { checkArgv, fixtureServer, setup, tasks, taskNames } from './fixtures.mjs'
 import { runAgent, curlPages, serverArgs } from './agent.mjs'
-import { totals } from './report.mjs'
+import { suiteField, totals } from './report.mjs'
 
-const { values: flags } = parseArgs({
-  options: {
-    smoke: { type: 'boolean' }, run: { type: 'boolean' },
-    binary: { type: 'string' }, task: { type: 'string' },
-    suite: { type: 'string', default: 'core' },
-    mode: { type: 'string', default: 'cold' },
-    model: { type: 'string', default: 'gpt-6-astra' },
-    rounds: { type: 'string', default: '1' },
-    timeout: { type: 'string', default: '120' },
-    out: { type: 'string' }
+const rootDir = fileURLToPath(new URL('../', import.meta.url))
+const json = value => JSON.stringify(value, null, 2) + '\n'
+
+function journal(report, error) {
+  const dir = join(rootDir, '.agent')
+  const info = lstatSync(dir, { throwIfNoEntry: false })
+  if (!info) return
+  assert(info.isDirectory(), 'Expected a real .agent directory')
+  const git = spawnSync('git', ['rev-parse', '--verify', 'HEAD'], { cwd: rootDir, encoding: 'utf8' })
+  const { suite, platform, model, binary_sha256, engine_sha256, fixture_revision, runs } = report
+  // Keep the journal bounded and free of raw responses, paths and error messages.
+  const evidence = { suite, platform, model, build_id: report.build_id, binary_sha256, engine_sha256, fixture_revision,
+    complete: report.complete, attempts: runs.length, passed: runs.filter(r => r.pass).length,
+    failed: [...new Set(runs.filter(r => !r.pass).map(r => r.task))], error: error?.code ?? error?.name }
+  const entry = { type: 'experiment', ts: new Date().toISOString(),
+    commit: git.status === 0 ? git.stdout.trim() : null, evidence,
+    invalidated_when: 'Recheck when either executable, fixture revision, platform or model changes.' }
+  appendFileSync(join(dir, 'journal.jsonl'), JSON.stringify(entry) + '\n', {
+    mode: 0o600, flag: constants.O_CREAT | constants.O_WRONLY | constants.O_APPEND | constants.O_NOFOLLOW | constants.O_NONBLOCK
+  })
+}
+
+function writeBaseline(path, report) {
+  // Only a complete, passing run can replace a reference. Keep the previous
+  // reference intact if validation, serialization or the write fails.
+  gate(report, report)
+  mkdirSync(dirname(path), { recursive: true })
+  const dir = mkdtempSync(join(dirname(path), '.baseline-'))
+  try {
+    const tmp = join(dir, 'baseline.json')
+    writeFileSync(tmp, json(report), { flag: 'wx' })
+    renameSync(tmp, path)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
   }
-})
+}
 
-const rounds = Number(flags.rounds), timeout = Number(flags.timeout)
-assert(flags.run !== flags.smoke, 'Choose --smoke or --run')
-assert(Number.isInteger(rounds) && rounds > 0 && rounds <= 100, '--rounds must be 1..100')
-assert(Number.isInteger(timeout) && timeout >= 5 && timeout <= 600, '--timeout must be 5..600 seconds')
-const names = taskNames(flags.suite)
-assert(['cold','warm','both'].includes(flags.mode), 'Expected --mode cold, warm or both')
-const modes = flags.mode === 'both' ? ['cold','warm'] : [flags.mode]
-assert(flags.task == null || names.includes(flags.task), '--task must be one of ' + names.join(', '))
-const binary = realpathSync(flags.binary ?? ['build/vif', '.build/vif', './vif'].find(existsSync) ?? './vif')
-const version = exe => execFileSync(exe, ['--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
-const sha = file => createHash('sha256').update(readFileSync(file)).digest('hex')
+const version = (exe, flag = '--version') => execFileSync(exe, [flag], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
 
-async function smoke(work, name, base, task) {
+async function smoke(binary, work, name, base, task) {
   const locate = { op: 'locate', query: task.question, paths: ['src', 'tests'] }
   const queries = {
     code: [{ op: 'read', ranges: Object.keys(task.files).filter(path => path.startsWith('src/') || path.startsWith('tests/'))
@@ -156,26 +172,62 @@ async function smoke(work, name, base, task) {
     assert.deepEqual(results[1][0].data, { version: task.expected.version, pageLimit: task.expected.pageLimit })
   }
   console.log(name + ' verified via MCP. Offline check only.')
+  return { task: name, pass: true, queries: results.length, output_bytes: bytes.reduce((a,b) => a+b, 0) }
 }
 
-async function main() {
-  let codex, auth, report, out
+async function main(report) {
+  const { values: flags } = parseArgs({
+    options: {
+      smoke: { type: 'boolean' }, run: { type: 'boolean' },
+      binary: { type: 'string' }, task: { type: 'string' },
+      suite: { type: 'string', default: 'core' },
+      mode: { type: 'string', default: 'cold' },
+      model: { type: 'string', default: 'gpt-6-astra' },
+      rounds: { type: 'string', default: '1' },
+      timeout: { type: 'string', default: '120' },
+      out: { type: 'string' }, baseline: { type: 'string' },
+      'write-baseline': { type: 'boolean' }
+    }
+  })
+
+  const rounds = Number(flags.rounds), timeout = Number(flags.timeout)
+  assert(flags.run !== flags.smoke, 'Choose --smoke or --run')
+  assert(Number.isInteger(rounds) && rounds > 0 && rounds <= 100, '--rounds must be 1..100')
+  assert(Number.isInteger(timeout) && timeout >= 5 && timeout <= 600, '--timeout must be 5..600 seconds')
+  const names = taskNames(flags.suite)
+  assert(['cold','warm','both'].includes(flags.mode), 'Expected --mode cold, warm or both')
+  const modes = flags.mode === 'both' ? ['cold','warm'] : [flags.mode]
+  assert(flags.task == null || names.includes(flags.task), '--task must be one of ' + names.join(', '))
+  const write = flags['write-baseline']
+  assert(!flags.baseline || write, '--baseline requires --write-baseline')
+  const target = resolve(flags.baseline ?? reference)
+  if (write) {
+    assert(flags.suite === 'agent' && !flags.task, 'A baseline requires --suite agent and all eight tasks')
+    assert(target.endsWith('.json'), 'Use a .json baseline file')
+    assert(flags.smoke || target !== reference, 'Use a separate --baseline FILE for paid runs')
+  }
+  const out = (flags.out || flags.run) ? resolve(flags.out ?? 'eval/runs/' + Date.now() + '.json') : null
+  assert(out !== reference && out !== target, 'Use --write-baseline to replace a baseline')
+  Object.assign(report, { suite: flags.run ? 'vif-agent-v1' : 'vif-smoke-v1',
+    platform: platform() + '-' + arch(), model: flags.run ? flags.model : 'offline' })
+  const binary = realpathSync(flags.binary ?? ['build/vif', '.build/vif', './vif'].find(existsSync) ?? './vif')
+  const hashes = binaryHashes(binary)
+  Object.assign(report, hashes, { fixture_revision: fixtureRevision(), vif: version(binary),
+    build_id: version(binary, '--build-id') })
+  let codex, auth
   if (flags.run) {
     codex = realpathSync(execFileSync('which', ['codex'], { encoding: 'utf8' }).trim())
     auth = join(process.env.CODEX_HOME || join(process.env.HOME, '.codex'), 'auth.json')
     assert(existsSync(auth), 'Run codex login with file-backed authentication before --run')
-    out = resolve(flags.out || 'eval/runs/' + Date.now() + '.json')
-    mkdirSync(dirname(out), { recursive: true })
-    report = {
-      suite: 'vif-agent-v1', taskSuite: flags.suite, mode: flags.mode, model: flags.model, effort: 'low',
-      rounds, task: flags.task ?? 'all',
-      started: new Date().toISOString(), platform: platform() + '-' + arch(),
-      codex: version(codex), vif: version(binary), binary_sha256: sha(binary),
-      complete: false, runs: []
-    }
-    writeFileSync(out, JSON.stringify(report, null, 2) + '\n', { flag: 'wx' })
+    Object.assign(report, { [suiteField]: flags.suite, mode: flags.mode, effort: 'low',
+      rounds, task: flags.task ?? 'all', started: new Date().toISOString(), codex: version(codex) })
   } else {
     console.log('No model calls. Smoke results are not agent evaluations.')
+  }
+  console.log(JSON.stringify({ ...report, runs: undefined, complete: undefined }))
+  if (out) {
+    mkdirSync(dirname(out), { recursive: true })
+    writeFileSync(out, json(report), { flag: 'wx' })
   }
 
   const server = await fixtureServer()
@@ -202,8 +254,9 @@ async function main() {
             for (const value of Object.values(task.expected)) assert(data.includes(String(value)))
             server.select(task)
           }
-          await smoke(work, name, server.base, task)
+          const row = await smoke(binary, work, name, server.base, task)
           if (task.pages) assert.equal(server.coverage().fetched, 8)
+          report.runs.push(row)
           return
         }
         function record({ name, task }, position, sample) {
@@ -214,8 +267,7 @@ async function main() {
           }
           report.runs.push(row)
           report.totals = totals(report.runs)
-          report.complete = report.runs.length === jobs.length * rounds * 2 * modes.length
-          writeFileSync(out, JSON.stringify(report, null, 2) + '\n')
+          writeFileSync(out, json(report))
           console.log(JSON.stringify(row))
           if (!row.llm_turns) throw new Error('No usage. Verify Codex login, model access, sandbox and network. Partial run saved.')
         }
@@ -225,23 +277,38 @@ async function main() {
       }
     }
     if (!flags.run) {
-      for (const job of jobs) await session('cold', 1, 'smoke', [job])
-      return
-    }
-    if (modes.includes('warm')) assert(jobs.length > 1, 'Warm sessions need at least two tasks')
-    for (let i = 0; i < rounds; i++) {
-      for (const mode of i % 2 ? [...modes].reverse() : modes) {
-        // Place the new check after the original seven, preserving their warm
-        // conversation positions in both forward and reverse rounds.
-        const prior = jobs.filter(job => job.name !== 'check')
-        const ordered = [...(i % 2 ? prior.reverse() : prior), ...jobs.filter(job => job.name === 'check')]
-        const batches = mode === 'cold' ? jobs.map(job => [job]) : [ordered]
-        for (const [j, batch] of batches.entries()) {
-          const arms = (i + j) % 2 ? ['vif', 'baseline'] : ['baseline', 'vif']
-          for (const arm of arms) await session(mode, i + 1, arm, batch)
+      for (const job of jobs) {
+        try {
+          await session('cold', 1, 'smoke', [job])
+        } catch (error) {
+          report.runs.push({ task: job.name, pass: false })
+          if (out) writeFileSync(out, json(report))
+          throw error
         }
       }
+    } else {
+      if (modes.includes('warm')) assert(jobs.length > 1, 'Warm sessions need at least two tasks')
+      for (let i = 0; i < rounds; i++) {
+        for (const mode of i % 2 ? [...modes].reverse() : modes) {
+          // Place the new check after the original seven, preserving their warm
+          // conversation positions in both forward and reverse rounds.
+          const prior = jobs.filter(job => job.name !== 'check')
+          const ordered = [...(i % 2 ? prior.reverse() : prior), ...jobs.filter(job => job.name === 'check')]
+          const batches = mode === 'cold' ? jobs.map(job => [job]) : [ordered]
+          for (const [j, batch] of batches.entries()) {
+            const arms = (i + j) % 2 ? ['vif', 'baseline'] : ['baseline', 'vif']
+            for (const arm of arms) await session(mode, i + 1, arm, batch)
+          }
+        }
+      }
+      assert.equal(report.runs.length, jobs.length * rounds * 2 * modes.length)
     }
+    // An update during a trial invalidates its provenance. Leave the partial
+    // report on disk, and never promote it to a reference.
+    assert.deepEqual(binaryHashes(binary), hashes, 'Executable pair changed during evaluation')
+    report.complete = true
+    if (out) writeFileSync(out, json(report))
+    if (write) writeBaseline(target, report)
     if (flags.run) {
       console.table(report.totals)
       console.log('Report saved:', out)
@@ -251,4 +318,13 @@ async function main() {
   }
 }
 
-await main()
+const report = { complete: false, runs: [] }
+let failure
+try {
+  await main(report)
+} catch (error) {
+  failure = error
+  throw error
+} finally {
+  journal(report, failure)
+}

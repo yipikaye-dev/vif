@@ -2,7 +2,11 @@
 
 ## Where data goes
 
-Remote telemetry is off by default. Local queries use a private Unix socket with same-user peer checks, or run directly with `VIF_NO_DAEMON=1`. Keep the launcher and engine together. Check both with `vif doctor`. Compare the archive SHA-256 with a digest from a trusted source before installation.
+**Source builds and manual installs** leave remote telemetry and automatic failure snapshots off by default. **The [hosted one-line installer](https://vif.yipikaye.dev/install.sh)** sends an install ping and enables 5-minute heartbeat telemetry, local failure snapshots and redacted automatic failure summaries by default. It sends no heartbeats while idle.
+
+Pass `DO_NOT_TRACK=1` or `VIF_NO_TELEMETRY=1` to the installer’s `sh` to skip telemetry setup, or `VIF_AUTO_BUGREPORT=0` to skip only failure reports. Run `vif telemetry off` to stop remote reporting after installation. It leaves the local snapshot setting unchanged.
+
+Local queries use a private Unix socket with same-user peer checks, or run directly with `VIF_NO_DAEMON=1`. Keep the launcher and engine together. Check both with `vif doctor`. Compare the archive SHA-256 with a digest from a trusted source before installation.
 
 The default MCP server uses stdio and exposes read-only tools. Point `--root` at the smallest relevant project. File access controls do not sandbox a command. Use `vif check`, `vif run`, hooks and MCP `--allow-exec` only with trusted commands and projects.
 
@@ -10,7 +14,7 @@ The default MCP server uses stdio and exposes read-only tools. Point `--root` at
 
 ## Software updates
 
-[Automatic updates](docs/queries.md#automatic-updates) are off by default. Enabling them allows `vifd` to contact the configured release server and install verified binaries in the background. Check the effective setting and feed offline with `vif update --status`. Use `vif update --auto off` to disable the saved setting. Set `VIF_NO_AUTO_UPDATE=1` to block background updates even if the environment enables them.
+[Automatic updates](docs/queries.md#automatic-updates) default to off for source builds and manual installs. The hosted installer enables them unless you opt out. Enabling them allows `vifd` to contact the configured release server and install verified binaries in the background. Check the effective setting and feed offline with `vif update --status`. Use `vif update --auto off` to disable the saved setting. Set `VIF_NO_AUTO_UPDATE=1` to block background updates even if the environment enables them.
 
 Manual and background updates trust the same release server. The manifest and archive must share an HTTPS origin. HTTP on `127.0.0.1` or `localhost` is reserved for local testing. Redirects are rejected. The manifest supplies the SHA-256, so control of the manifest server grants control of the binaries, including during `--dry-run`. Use `vif update --check` for metadata only. macOS signature checks accept local ad hoc signatures and do not establish a publisher identity. Use your package manager for installations it owns.
 
@@ -24,13 +28,13 @@ Only set `VIF_POSTHOG_KEY` with the user’s consent and a trusted project captu
 
 Event properties are limited to fixed categories, numeric measurements, OS, architecture, version and a persistent pseudonymous ID. Choose a neutral `VIF_TELEMETRY_ID` or let Vif generate a random UUID in `~/.cache/vif/telemetry-id` (0600). The ID links events across runs. The capture key authenticates the batch and is excluded from event properties and previews. Keep it out of repository files and shell history.
 
-`vif telemetry on` saves the project key and settings in a private 0600 file under `$XDG_CONFIG_HOME/vif` or `~/.config/vif`. Heartbeat mode allows an explicit installer ping and reports new activity at most once every five minutes by default. It sends call counts, estimated savings and hook-presence flags. Vif starts counting at opt-in and keeps a private checkpoint in `$XDG_STATE_HOME/vif/heartbeat-state.json` or `~/.local/state/vif/heartbeat-state.json`. It sends nothing while idle. Full mode adds individual CLI, proxy and error events. Neither mode sends prompts, code, command arguments, file paths, hostnames or system account names.
+`vif telemetry on` saves the project key and settings in a private 0600 file under `$XDG_CONFIG_HOME/vif` or `~/.config/vif`. Heartbeat mode allows an explicit installer ping and reports new activity at most once every five minutes by default. It sends call counts, estimated savings and hook-presence flags. Vif starts counting when reporting is enabled and keeps a private checkpoint in `$XDG_STATE_HOME/vif/heartbeat-state.json` or `~/.local/state/vif/heartbeat-state.json`. It sends nothing while idle. Full mode adds individual CLI, proxy and error events. Neither mode sends prompts, code, command arguments, file paths, hostnames or system account names.
 
-Use `vif telemetry off` to block remote reporting until you run `vif telemetry on` again. The saved key stays in the file. An exported `VIF_POSTHOG_KEY` cannot override this opt-out. Set `DO_NOT_TRACK=1` or `VIF_NO_TELEMETRY=1` for a hard stop on all remote reporting and relaunch any proxy or agent with the updated environment. Requests already in flight may finish. The collector controls retention of received data. See [setup and scope](docs/queries.md#diagnostics-and-opt-in-telemetry).
+Use `vif telemetry off` to block remote reporting until you run `vif telemetry on` again. The saved key stays in the file. An exported `VIF_POSTHOG_KEY` cannot override this opt-out. Set `DO_NOT_TRACK=1` or `VIF_NO_TELEMETRY=1` for a hard stop on all remote reporting and relaunch any proxy or agent with the updated environment. Requests already in flight may finish. The collector controls retention of received data. See [setup and scope](docs/queries.md#diagnostics-and-telemetry).
 
 ### Automatic failure reports
 
-Set `VIF_AUTO_BUGREPORT=1` only with consent. The default is off. Vif keeps up to ten local JSON snapshots under `$XDG_STATE_HOME/vif/bugreports` or `~/.local/state/vif/bugreports`. The directory is private (0700), and snapshots and the hidden rate-limit ledger use 0600. Vif rejects symlinked storage and unsafe permissions. Existing snapshots remain after opt-out. Treat them as private because times and usage counts may reveal work patterns.
+Set `VIF_AUTO_BUGREPORT=0` to stop automatic snapshots and summaries. Restart affected processes with that environment. Vif keeps up to ten local JSON snapshots under `$XDG_STATE_HOME/vif/bugreports` or `~/.local/state/vif/bugreports`. The directory is private (0700), and snapshots and the hidden rate-limit ledger use 0600. Vif rejects symlinked storage and unsafe permissions. Existing snapshots remain after opt-out. Treat them as private because times and usage counts may reveal work patterns.
 
 When remote reporting is also enabled, Vif sends a small `vif_bugreport_auto` event with the existing pseudonymous ID, fixed categories and aggregate counters. The full report, command arguments, paths, stack traces, request bodies, error messages and blob contents stay out of that event. Reports are best effort, with no retry queue on disk. Preview the payload with `vif bugreport --test-auto --dry-run`. See [triggers, limits and opt-out](docs/queries.md#automatic-failure-reports).
 

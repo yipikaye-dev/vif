@@ -1,0 +1,61 @@
+{
+  "complete": true,
+  "runs": [
+    {
+      "task": "code",
+      "pass": true,
+      "queries": 3,
+      "output_bytes": 4544
+    },
+    {
+      "task": "logs",
+      "pass": true,
+      "queries": 2,
+      "output_bytes": 442
+    },
+    {
+      "task": "web",
+      "pass": true,
+      "queries": 2,
+      "output_bytes": 392
+    },
+    {
+      "task": "repo",
+      "pass": true,
+      "queries": 3,
+      "output_bytes": 5242
+    },
+    {
+      "task": "incidents",
+      "pass": true,
+      "queries": 2,
+      "output_bytes": 688
+    },
+    {
+      "task": "manual",
+      "pass": true,
+      "queries": 3,
+      "output_bytes": 34467
+    },
+    {
+      "task": "http",
+      "pass": true,
+      "queries": 1,
+      "output_bytes": 2604
+    },
+    {
+      "task": "check",
+      "pass": true,
+      "queries": 1,
+      "output_bytes": 1771
+    }
+  ],
+  "suite": "vif-smoke-v1",
+  "platform": "darwin-arm64",
+  "model": "offline",
+  "binary_sha256": "ae037a3fcf4ee05b440050351e6824972153844213fc5e97985f299c61d906bd",
+  "engine_sha256": "8867908b0b4275e9259b1de451009e2993e6a5293cc21d39cf40dbe5a19be694",
+  "fixture_revision": "3ee7d63f046c5b5c80fbfd2c1221e16728578ecc91234b2a4cfb537da56ad947",
+  "vif": "vif 0.6.7",
+  "build_id": "34b3a0a9480d"
+}

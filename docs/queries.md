@@ -21,7 +21,7 @@ Vif checks the archive size and SHA-256, validates its paths, then checks the ar
 
 ## Automatic updates
 
-Automatic updates are off by default. When enabled, eligible `vifd` activity can trigger a background check and install a verified release using the same checks and proxy handover as a manual update. Vif checks at most once per rolling 24 hours across processes. Commands handled entirely by the C launcher, `vif doctor` and `vif update` do not trigger a background check.
+Automatic updates default to off for source builds and manual installs. The hosted installer enables them unless you opt out. When enabled, eligible `vifd` activity can trigger a background check and install a verified release using the same checks and proxy handover as a manual update. Vif checks at most once per rolling 24 hours across processes. Commands handled entirely by the C launcher, `vif doctor` and `vif update` do not trigger a background check.
 
 | Command | Action |
 | --- | --- |
@@ -574,7 +574,21 @@ For **Preview**, start the dashboard with `VIF_PROXY_BLOB_DIR` set to the same p
 
 The report aligns usage by UTC day. Provider spend and prefix changes cover the whole usage log because it lacks project identifiers. Estimated opportunities can overlap and do not establish savings.
 
-## Diagnostics and opt-in telemetry
+<a id="diagnostics-and-opt-in-telemetry"></a>
+
+## Diagnostics and telemetry
+
+**Source builds and manual installs**, including [`packaging/install.sh`](../packaging/install.sh), leave remote telemetry and automatic failure snapshots off by default. **The [hosted one-line installer](https://vif.yipikaye.dev/install.sh)** sends an install ping and enables 5-minute heartbeat telemetry, local snapshots and redacted automatic failure summaries by default. Heartbeats require new activity.
+
+- Put `DO_NOT_TRACK=1` or `VIF_NO_TELEMETRY=1` on the installer’s `sh` to skip the ping and leave existing telemetry settings unchanged. `DO_NOT_TRACK=1` also disables background updates.
+- Use `VIF_AUTO_BUGREPORT=0 sh` after the pipe to keep heartbeats but disable automatic snapshots and failure summaries.
+- After installation, `vif telemetry off` stops remote reporting. Check `auto_bugreport` in `vif telemetry status` for the separate local snapshot setting.
+
+To skip both telemetry setup and the website’s download event, send the `DNT` header as well.
+
+```sh
+curl -fsSL -H 'DNT: 1' https://vif.yipikaye.dev/install.sh | DO_NOT_TRACK=1 sh
+```
 
 `vif bugreport [--days N] [--json] [--out PATH]` prints local JSON with binary metadata, doctor checks, command and proxy statistics, recall and masking counts, and up to 50 recent failures. It uses the current usage file over seven UTC days by default. Set `VIF_LOG` before running queries to collect future measurements. Rotated logs are excluded. The report omits paths, command arguments, raw error text, prompts and tool contents. It remains local.
 
@@ -586,7 +600,7 @@ vif telemetry test --dry-run
 
 `--out` creates a new 0600 file and refuses to overwrite an existing file. Add `--json` to also print compact JSON. Review the report before sharing it.
 
-**Remote reporting is off by default.** To opt in, first verify the destination. Set `VIF_POSTHOG_HOST` for a trusted HTTPS collector other than `https://us.i.posthog.com`. In zsh, read the project capture key privately so it stays out of the command history.
+To enable telemetry manually, first verify the destination. Set `VIF_POSTHOG_HOST` for a trusted HTTPS collector other than `https://us.i.posthog.com`. In zsh, read the project capture key privately so it stays out of the command history.
 
 ```zsh
 read -rs 'VIF_POSTHOG_KEY?PostHog project capture key: '
@@ -604,9 +618,9 @@ vif telemetry ping-install --method tarball --dry-run
 2. `vif telemetry off` blocks remote reporting even with an exported key. It retains the other settings. Run `vif telemetry on` to opt back in.
 3. Otherwise, `VIF_POSTHOG_KEY`, `VIF_POSTHOG_HOST`, `VIF_TELEMETRY_ID`, `VIF_TELEMETRY_MODE` and `VIF_AUTO_BUGREPORT` override saved values. A valid capture key can enable reporting without a settings file. An empty key disables it. Running services read file changes on subsequent jobs. Restart them to change their environment.
 
-**Heartbeat mode** is the default when enabled. The installer can run `vif telemetry ping-install --method curl` once after consent. Use `tarball` (default) or `brew` for other methods. Each invocation schedules one silent, best-effort `vif_install` with method, mode and automatic-report setting. Add `--dry-run` to inspect the event without sending it. Installation and activity events include version, build ID, OS, architecture and pseudonymous ID.
+**Heartbeat mode** is the default when enabled. The hosted installer runs `vif telemetry ping-install --method curl` once when setup succeeds. Use `tarball` (default) or `brew` for other methods. Each invocation schedules one silent, best-effort `vif_install` with method, mode and automatic-report setting. Add `--dry-run` to inspect the event without sending it. Installation and activity events include version, build ID, OS, architecture and pseudonymous ID.
 
-The first eligible CLI or proxy call after opt-in can trigger `vif_heartbeat`. Vif then accumulates new activity until the first eligible call at least five minutes after the last attempt. It never scans past usage or sends on an idle timer. Each event adds two hook flags (`codex_hook_installed`, `claude_hook_installed`) and four counters to the common fields.
+The first eligible CLI or proxy call after setup can trigger `vif_heartbeat`. Vif then accumulates new activity until the first eligible call at least five minutes after the last attempt. It never scans past usage or sends on an idle timer. Each event adds two hook flags (`codex_hook_installed`, `claude_hook_installed`) and four counters to the common fields.
 
 | Field | New activity since the last attempt |
 | --- | --- |
@@ -619,7 +633,7 @@ If the interval includes both shaped and holdout responses with measured output,
 
 Workers share a locked checkpoint at `$XDG_STATE_HOME/vif/heartbeat-state.json` (default `~/.local/state/vif/heartbeat-state.json`). They update it before sending and never retry a failed delivery. Tests can override the 300-second default with `VIF_HEARTBEAT_INTERVAL_SECONDS`.
 
-`vif telemetry status` shows `heartbeat_interval_seconds` and `last_heartbeat_utc` (last attempt in ISO 8601 or null) offline. `vif telemetry test --dry-run` previews a [PostHog batch](https://posthog.com/docs/api/capture) with the key hidden. `vif telemetry test` explicitly sends a test event and waits for the HTTP result. Automatic failure reports are a separate opt-in in either mode.
+`vif telemetry status` shows `heartbeat_interval_seconds` and `last_heartbeat_utc` (last attempt in ISO 8601 or null) offline. `vif telemetry test --dry-run` previews a [PostHog batch](https://posthog.com/docs/api/capture) with the key hidden. `vif telemetry test` explicitly sends a test event and waits for the HTTP result. Both modes use the same [automatic failure report setting](#automatic-failure-reports).
 
 **Full mode** adds these events for detailed diagnostics.
 
@@ -631,7 +645,7 @@ Delivery is best effort. A full queue, inaccessible daemon or offline collector 
 
 ### Automatic failure reports
 
-Automatic reporting is **off by default**, even with a PostHog key. Preview the event locally before opting in.
+The hosted installer enables automatic failure reports by default. Source builds and manual installs leave them off, even with a PostHog key. To preview the event and enable reports manually, run the following commands.
 
 ```sh
 vif bugreport --test-auto --dry-run
@@ -640,7 +654,7 @@ export VIF_LOG="$HOME/.local/state/vif/usage.jsonl"
 vif telemetry status
 ```
 
-With remote telemetry off, failures save only private local snapshots. Enabling remote telemetry also sends compact summaries for opted-in failures. Start the proxy with these settings to observe fatal signals.
+With automatic reports enabled, Vif saves a private local snapshot for each eligible failure. It sends a compact summary only when remote telemetry is also enabled. Start the proxy with these settings to observe fatal signals.
 
 - A nonzero CLI or daemon command triggers a report. Successful queries and expected search misses, including exit 1 from a wrapped `grep` or `rg`, produce none. The launcher reports a lost daemon connection when it falls back to direct execution. Diagnostic commands exclude their own errors to prevent recursion.
 - Proxy triggers include malformed request bodies rejected during decoding or rewriting, connection and TLS failures, upstream timeouts, HTTP 5xx and failed response streams. Ordinary HTTP 4xx responses, downstream cancellations and graceful shutdowns do not trigger reports. A separate observer can record fatal proxy signals. No crash dump is collected. Forced kills, blocked helpers, unavailable storage and saturated queues can prevent a report.

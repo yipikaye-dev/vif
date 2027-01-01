@@ -14,6 +14,34 @@ VIF_BENCH_TOOLS=1 node eval/proxy_delta_bench.mjs
 
 The smoke suite checks eight tasks covering code, logs, documentation and a failing test. The proxy benchmark compares first and repeated requests. The delta benchmark compares appended histories against full rewrites and checks every frozen prefix. On an idle release build, set `VIF_DELTA_MAX_MS=1` to enforce a one-millisecond median target.
 
+### Gate an offline run
+
+[The reference](baseline.json) records the eight smoke tasks for the macOS arm64
+Vif 0.6.7 build `34b3a0a9480d`. Keep that launcher and its sibling `vifd`
+together. Use a new output filename for each run.
+
+```sh
+node eval/run.mjs --binary build/vif --smoke --suite agent --out eval/runs/candidate.json
+node eval/gate.mjs --binary build/vif eval/runs/candidate.json
+```
+
+The gate verifies both executable hashes, platform, model, generated fixtures
+and runner revision. Each task must pass without increasing its query count
+or MCP response bytes. These offline checks use no model allowance.
+
+A rebuild can change the engine hash. To check repeatability on a different
+approved pair, generate a separate reference and gate a second run against it.
+
+```sh
+node eval/run.mjs --binary build/vif --smoke --suite agent --write-baseline --baseline eval/runs/local.json
+node eval/run.mjs --binary build/vif --smoke --suite agent --out eval/runs/repeat.json
+node eval/gate.mjs --binary build/vif --baseline eval/runs/local.json eval/runs/repeat.json
+```
+
+Only use `--write-baseline` without `--baseline FILE` to replace the checked-in
+reference after review. Never edit its measurements by hand. Paid evaluations
+require a separate baseline file and compare each arm, mode and round.
+
 ### Debug evidence probe
 
 Run `node eval/v04_bench.mjs --probe-debug` to test which incident facts survive a local proxy round trip. The [proxy comparison](proxy-063.md) explains how to interpret the separate eight-call replay and tool schema measurements. The replay measured selected facts and token counts, not provider billing.

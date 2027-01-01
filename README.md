@@ -22,6 +22,11 @@ On macOS arm64, the **36 KiB C launcher** links only to `libSystem`. It handles 
 
 ## Install
 
+- **Source builds and manual installs** (including [`packaging/install.sh`](packaging/install.sh)) leave remote telemetry and automatic failure snapshots off by default.
+- **The hosted one-line installer** at [vif.yipikaye.dev/install.sh](https://vif.yipikaye.dev/install.sh) sends an install ping and enables 5-minute heartbeat telemetry, local failure snapshots and redacted automatic failure summaries by default. Heartbeats only report new activity.
+
+To skip telemetry setup, end the hosted command with `| DO_NOT_TRACK=1 sh` or `| VIF_NO_TELEMETRY=1 sh`. Use `| VIF_AUTO_BUGREPORT=0 sh` to skip only failure reports. After installation, `vif telemetry off` stops remote reporting. Local snapshots have a [separate setting](docs/queries.md#automatic-failure-reports).
+
 ```sh
 curl -fsSL https://vif.yipikaye.dev/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
@@ -29,7 +34,7 @@ vif doctor
 vif demo
 ```
 
-The [installer](packaging/install.sh) verifies the release archive and installs `vif` and `vifd` together. Keep the pair in the same directory. Supported packages cover Apple Silicon and Linux arm64 or x86-64. You can also [verify a release manually](packaging/README.md) or [build from source](#build-from-source).
+The hosted installer targets Apple Silicon. Keep `vif` and `vifd` in the same directory. Release packages also cover Linux arm64 and x86-64. You can [verify a release manually](packaging/README.md) or [build from source](#build-from-source).
 
 `vif demo` runs offline with synthetic data. Here is the application error it keeps from a 5,471-token trace.
 
@@ -90,7 +95,7 @@ The example keeps tool results in memory. Without `--no-blobs`, the proxy saves 
 
 Set `VIF_LOG` to a private log file and inspect it with `vif stats --watch`. From a source checkout, `node eval/live_ab.mjs --ui` starts a [local dashboard](eval/README.md) in view-only mode. Optional model replays spend tokens.
 
-[Remote telemetry](docs/queries.md#diagnostics-and-opt-in-telemetry) is off by default. If enabled, heartbeat mode reports new activity at most once every five minutes. Check settings with `vif telemetry status` or opt out with `vif telemetry off`.
+Check [telemetry settings](docs/queries.md#diagnostics-and-telemetry) with `vif telemetry status` or stop remote reporting with `vif telemetry off`.
 
 ![Local dashboard comparing tool timings, output sizes and full coding sessions](docs/dashboard.png)
 

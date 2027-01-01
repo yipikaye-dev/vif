@@ -4,6 +4,9 @@ import { gunzipSync } from 'node:zlib'
 import { fileURLToPath } from 'node:url'
 import { taskNames } from './fixtures.mjs'
 
+// Keep new evaluations compatible with the existing report format.
+export const suiteField = 'taskSuite'
+
 export function readReport(path) {
   const bytes = readFileSync(path)
   return JSON.parse(path.endsWith('.gz') ? gunzipSync(bytes, {maxOutputLength: 16 * 1024 * 1024}) : bytes)
@@ -57,7 +60,7 @@ export function reportTable(report, details = false) {
     }).join('\n\n')
   }
   if (report.mode) assert(report.runs.every(row => row.mode === report.mode))
-  const names = taskNames(report.taskSuite ?? 'core')
+  const names = taskNames(report[suiteField] ?? 'core')
   const tasks = report.task === 'all' ? names : [report.task]
   assert(tasks.every(name => names.includes(name)), 'Unknown task')
   assert(Number.isInteger(report.rounds) && report.rounds > 0)
@@ -93,7 +96,7 @@ export function reportTable(report, details = false) {
   ]
   const lines = []
   if (report.mode) lines.push(report.mode === 'warm' ? '## Warm threads' : '## Cold threads', '')
-  if (['all', 'full', 'agent'].includes(report.taskSuite) && report.task === 'all')
+  if (['all', 'full', 'agent'].includes(report[suiteField]) && report.task === 'all')
     lines.push('### Combined', '', ...header, comparison('All tasks', combined), '')
   for (const suite of ['core', 'scale', 'http', 'check']) {
     const selected = taskNames(suite).filter(name => tasks.includes(name))

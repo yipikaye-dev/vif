@@ -334,7 +334,7 @@ if(BUILD_TESTING)
               tests/filter_toml.test.mjs tests/filter_rules.test.mjs tests/filter_starters.test.mjs tests/filter_registry.test.mjs
               tests/workflows.test.mjs tests/workflows_route.test.mjs tests/new_diagnostics.test.mjs tests/cloud_filters.test.mjs tests/package_filters.test.mjs
               tests/diagnostics.test.mjs tests/grouped.test.mjs tests/shield.test.mjs tests/discover.test.mjs tests/filter.test.mjs tests/proxy_structured.test.mjs tests/proxy_v3.test.mjs tests/proxy_tools.test.mjs tests/proxy_compact.test.mjs tests/proxy_overlap.test.mjs tests/proxy_recall.test.mjs tests/wrap.test.mjs tests/blob.test.mjs
-              eval/pack_cli.test.mjs eval/test.mjs
+              eval/pack_cli.test.mjs eval/test.mjs eval/gate.test.mjs
               eval/live_ab.test.mjs eval/live_session.test.mjs eval/live_guard.test.mjs
               eval/live_runner.test.mjs eval/live_table.test.mjs eval/live_watch.test.mjs eval/live_privacy.test.mjs
               eval/step_events.test.mjs eval/step_shell.test.mjs eval/step_plan.test.mjs eval/step_run.test.mjs eval/live_steps.test.mjs

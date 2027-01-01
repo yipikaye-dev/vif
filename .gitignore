@@ -10,3 +10,4 @@
 .DS_Store
 
 /sdk/python/__pycache__/
+/.agent/

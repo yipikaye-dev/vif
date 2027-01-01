@@ -6,3 +6,5 @@ eval/benchmarks/*.json linguist-documentation
 examples/** linguist-documentation
 packaging/revision export-subst
 docs/** linguist-documentation
+/.agent export-ignore
+/.agent/** export-ignore
