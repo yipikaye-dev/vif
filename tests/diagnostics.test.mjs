@@ -1,8 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {execFile, execFileSync} from 'node:child_process'
+import {execFile, execFileSync, spawn} from 'node:child_process'
 import {promisify} from 'node:util'
 import {createServer} from 'node:http'
+import {connect} from 'node:net'
+import {setTimeout as delay} from 'node:timers/promises'
 import {once} from 'node:events'
 import {dirname, join} from 'node:path'
 import {chmodSync, copyFileSync, mkdtempSync, mkdirSync, readFileSync, statSync, writeFileSync, rmSync, symlinkSync, existsSync} from 'node:fs'
@@ -88,7 +90,7 @@ test('doctor fails on a missing, wrong-version or mismatched-build launcher with
   }
 })
 
-test('doctor reads actual binary metadata, pings a live worker and finds both project and global init hooks', t=>{
+test('doctor reads actual binary metadata, pings a live worker and finds both project and global init hooks', async t=>{
   const {home,log,env,run,check}=fixture(t)
   const before=check()
   assert.equal(before.ok,true)
@@ -113,8 +115,31 @@ test('doctor reads actual binary metadata, pings a live worker and finds both pr
   writeFileSync(join(env.VIF_BLOB_DIR,'0123456789abcdef.txt'),'abc',{mode:0o600})
   symlinkSync(binary,join(env.VIF_BLOB_DIR,'skip.txt'))
   writeFileSync(log,'',{mode:0o600})
-  run('route','--dry-run','true')
-  const after=byName(check())
+  // A route command may fall back to standalone execution. Own the worker
+  // and wait for its listener instead of relying on a two-second idle window.
+  const path=run('daemon','path').trim()
+  const worker=spawn(join(dirname(binary),'vifd'),['--daemon'],{
+    cwd:home,env:{...env,VIF_DAEMON_IDLE:'30'},stdio:['ignore','ignore','inherit']
+  })
+  const closed=once(worker,'close')
+  let after
+  try {
+    const deadline=performance.now()+10000
+    for (;;) {
+      const socket=connect(path)
+      try { await once(socket,'connect'); break }
+      catch (error) {
+        if (!['ENOENT','ECONNREFUSED'].includes(error.code) || worker.exitCode!==null ||
+            worker.signalCode!==null || performance.now()>=deadline) throw error
+        await delay(20)
+      } finally { socket.destroy() }
+    }
+    after=byName(check())
+    assert.equal(after.socket.pid,worker.pid,JSON.stringify(after.socket))
+  } finally {
+    if (worker.exitCode===null && worker.signalCode===null) worker.kill()
+    assert.deepEqual(await closed,[null,'SIGTERM'])
+  }
   for (const id of ['codex.instructions','claude.instructions','codex.hook','claude.hook','blobs','usage','socket'])
     assert.equal(after[id].status,'PASS',JSON.stringify(after[id]))
   assert(after.socket.ping_us>=0)
