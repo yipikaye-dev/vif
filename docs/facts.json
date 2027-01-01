@@ -1,5 +1,5 @@
 {
-  "version": "0.6.8",
+  "version": "0.6.9",
   "baseline": {
     "suite": "vif-smoke-v1",
     "task_count": 8,

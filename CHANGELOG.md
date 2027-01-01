@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.9
+
+- With telemetry enabled, Vif now attempts an immediate heartbeat after a successful manual or automatic update. It reports the installed version and build ID with zero usage, leaving pending activity and the five-minute timer unchanged.
+- The updater sends this heartbeat. Installations upgrading from an older version will first report it on their next successful update.
+
 ## 0.6.8
 
 - With heartbeat reporting enabled, ordinary Vif commands in Codex Desktop now count toward estimated savings. Networked shells report directly. For offline shells, review and trust the optional global Codex hooks before using them.

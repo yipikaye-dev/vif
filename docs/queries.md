@@ -1,8 +1,8 @@
-# vif v0.6.8 query guide
+# vif v0.6.9 query guide
 
 [Install and connect vif](../README.md) · [Source and logs](#from-source-to-logs) · [Web](#from-web-pages-to-fields) · [Builds and tests](#optional-build-and-test-checks) · [Usage statistics](#local-usage-statistics) · [Output limits](#output-limits)
 
-The examples use a local build from the repository root. For an installed binary, substitute `"$HOME/.local/bin/vif"` for `./build/vif`. Check that `vif --version` prints `vif 0.6.8`. Use `vif schema` to inspect both read-only tool definitions.
+The examples use a local build from the repository root. For an installed binary, substitute `"$HOME/.local/bin/vif"` for `./build/vif`. Check that `vif --version` prints `vif 0.6.9`. Use `vif schema` to inspect both read-only tool definitions.
 
 ## Manual updates
 
