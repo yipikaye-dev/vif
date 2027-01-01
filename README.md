@@ -6,6 +6,8 @@ Vif 0.6.4 is a native CLI for macOS and Linux. Use it directly from Codex, Claud
 
 [Install](#install) · [Quick start](#quick-start) · [Docs](https://vif.yipikaye.dev/docs) · [Command reference](docs/queries.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
 
+![Vif 1-line install and demo](docs/vif-install.gif)
+
 ## Before → after
 
 | Measurement | Before | After | Result |
