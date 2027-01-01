@@ -27,10 +27,11 @@ export async function mockProxy(reply,options=[],persist=true,upstreamPath='',en
   server.listen(0,'127.0.0.1')
   await once(server,'listening')
   const upstream='http://127.0.0.1:'+server.address().port+upstreamPath
-  let child,url,diagnostics=''
+  let child,closed,url,diagnostics=''
   async function start() {
     child=spawn(binary,['proxy','--listen','127.0.0.1:0','--upstream',upstream,...(persist?['--blob-dir',blobs]:[]),...options],
       {env:{...env,HOME:home,PATH:process.env.PATH,VIF_LOG:log},stdio:['ignore','pipe','pipe']})
+    closed=new Promise(resolve=>child.once('close',(code,signal)=>resolve({code,signal})))
     child.stderr.on('data',buf=>diagnostics+=buf)
     child.stdout.on('data',buf=>diagnostics+=buf)
     url=await new Promise((ok,fail)=>{
@@ -42,17 +43,29 @@ export async function mockProxy(reply,options=[],persist=true,upstreamPath='',en
     if(!/^http:\/\/127\.0\.0\.1:\d+$/.test(url))throw Error('Expected a loopback listener')
   }
   async function stop() {
-    if(child && child.exitCode===null && child.signalCode===null) {
-      const exit=once(child,'close')
-      child.kill()
-      await exit
-    }
+    if(!child)return
+    const proc=child
+    child=null
+    if(proc.exitCode===null && proc.signalCode===null)proc.kill()
+    // Allow the normal five-second drain, but bound both child and pipe waits.
+    let timedOut=false
+    const timer=setTimeout(()=>{
+      timedOut=true
+      if(proc.exitCode===null && proc.signalCode===null)proc.kill('SIGKILL')
+      proc.stdout.destroy()
+      proc.stderr.destroy()
+    },10000)
+    const {code,signal}=await closed
+    clearTimeout(timer)
+    if(timedOut)throw Error('Proxy shutdown timed out: '+diagnostics)
+    if(code!==0)throw Error('Proxy exited with '+(signal??code)+': '+diagnostics)
   }
   async function close(){
-    await stop()
-    server.closeAllConnections()
-    server.close()
-    rmSync(home,{recursive:true,force:true})
+    try {await stop()} finally {
+      server.closeAllConnections()
+      server.close()
+      rmSync(home,{recursive:true,force:true})
+    }
   }
   async function post(path,body,headers={},onData,chunked=false) {
     const start=performance.now()

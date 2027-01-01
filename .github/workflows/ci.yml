@@ -86,7 +86,7 @@ jobs:
   sanitizers:
     name: macOS / ${{ matrix.sanitizer }}
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -101,10 +101,14 @@ jobs:
       - run: |
           brew install pkgconf pcre2 openssl@3 ripgrep zstd
           echo "$(brew --prefix openssl@3)/bin" >> "$GITHUB_PATH"
-      - name: Build and run instrumented tests
+      - name: Build instrumented binaries
+        timeout-minutes: 5
         env:
           SANITIZERS: ${{ matrix.sanitizer }}
         run: |
           cmake -S . -B build -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release -DVIF_SANITIZERS="$SANITIZERS"
           cmake --build build --target vif --parallel 4
-          LC_ALL=en_US.UTF-8 ctest --test-dir build --output-on-failure --no-tests=error
+      # Stream TAP progress so a stalled child is visible before the outer timeout.
+      - name: Run instrumented tests
+        timeout-minutes: 12
+        run: LC_ALL=en_US.UTF-8 ctest --test-dir build --no-tests=error -V
