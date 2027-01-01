@@ -13,6 +13,7 @@ struct HeartbeatDelta {
     void add(bool proxy, uint64_t input, uint64_t output, uint64_t schema_savings,
              std::optional<uint64_t> output_tokens, bool holdout);
 };
+Json heartbeat_summary(const HeartbeatDelta& delta);
 uint32_t heartbeat_interval_seconds() noexcept;
 std::string last_heartbeat_utc() noexcept;
 // Returns no payload until fresh activity arrives after the interval.

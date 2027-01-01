@@ -3,6 +3,7 @@
 #include "request.hpp"
 #include "resident.hpp"
 #include "telemetry_store.hpp"
+#include "telemetry.hpp"
 #include <atomic>
 #include <charconv>
 #include <ctime>
@@ -157,7 +158,7 @@ void record(int fd,Millis when,const Outcome& outcome) {
     flock(fd,LOCK_UN);
 }
 
-void check(const Options& o) noexcept try {
+void check(const Options& o,Outcome& outcome) noexcept try {
     auto p=policy(o);
     if (!p.enabled || o.state.empty()) return;
     Descriptor dir(telemetry::open_store(o.state,true));
@@ -180,10 +181,22 @@ void check(const Options& o) noexcept try {
     Outcome claim;
     claim.result="checking";
     record(dir.get(),started,claim);
-    Outcome outcome;
     try { apply_background(p.url,outcome,authorized,o.home,retry); } catch (...) {}
     record(dir.get(),started,outcome);
 } catch (...) {}
+
+// A slow collector must never hold the installer or scheduler locks.
+void run(const Options& o,View revision) noexcept {
+    Outcome outcome;
+    check(o,outcome);
+    if (View(outcome.result)=="updated")
+        telemetry::updated(revision,outcome.latest,outcome.proxy_build,true);
+}
+
+// Retain only the request settings needed to recheck consent in a worker.
+// Never borrow a daemon frame or consult the daemon parent's configuration.
+constexpr const char* metric_keys[]={"VIF_NO_TELEMETRY","VIF_POSTHOG_KEY","VIF_POSTHOG_HOST",
+                                    "VIF_TELEMETRY_ID","VIF_TELEMETRY_MODE"};
 
 // Keep one joinable worker for the resident daemon. Its lifetime ends before
 // libcurl cleanup, even if the daemon retires during the install.
@@ -199,7 +212,25 @@ public:
         if (thread.joinable()) thread.join();
         running=true;
         try {
-            thread=std::thread([this,o=std::move(options)] { check(o); running=false; });
+            const auto revision=telemetry::update_revision();
+            std::vector<std::pair<const char*,string>> settings;
+            auto capture=[&](const char* key) {
+                if (auto value=request::env(key)) settings.emplace_back(key,value);
+            };
+            if (!revision.empty()) {
+                for (auto key:{"HOME","XDG_CONFIG_HOME","DO_NOT_TRACK"}) capture(key);
+                for (auto key:metric_keys) capture(key);
+            }
+            request::Context scope{};
+            scope.cwd=request::active->cwd;
+            for (auto& [key,value]:settings) scope.env.emplace_back(key,value.c_str());
+            thread=std::thread([this,o=std::move(options),revision,settings=std::move(settings),
+                                scope=std::move(scope)]() mutable {
+                request::active=&scope;
+                run(o,revision);
+                request::active=nullptr;
+                running=false;
+            });
         } catch (...) { running=false; }
     }
 };
@@ -214,6 +245,12 @@ void detached() {
     std::vector<string> values={"VIF_UPDATE_WORKER=1"};
     for (auto key:{"HOME","XDG_CONFIG_HOME","XDG_STATE_HOME","DO_NOT_TRACK",VIF_UPDATE_KEYS})
         if (auto value=request::env(key)) values.emplace_back(string(key)+"="+value);
+    const auto revision=telemetry::update_revision();
+    if (!revision.empty()) {
+        values.emplace_back("VIF_UPDATE_REVISION="+revision);
+        for (auto key:metric_keys)
+            if (auto value=request::env(key)) values.emplace_back(string(key)+"="+value);
+    }
     std::vector<char*> vars;
     for (auto& value:values) vars.push_back(value.data());
     vars.push_back(nullptr);
@@ -275,7 +312,7 @@ Json status() {
             {"proxy_services",last["proxy_services"]},{"proxy_deferred",last["proxy_deferred"]}};
 }
 
-void worker() noexcept try { check(Options{}); } catch (...) {}
+void worker() noexcept try { run(Options{},env("VIF_UPDATE_REVISION")); } catch (...) {}
 
 void schedule() noexcept try {
     if (geteuid()!=getuid() || getegid()!=getgid() || std::getenv("CODEX_SANDBOX") || vif_network_disabled()) return;

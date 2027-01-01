@@ -192,10 +192,10 @@ Json payload(const Config& cfg,const Jobs& jobs,bool dry) {
 }
 
 size_t discard(char*,size_t n,size_t size,void*) { return n*size; }
-long post(const Config& cfg,const Jobs& jobs) noexcept {
+long post(const Config& cfg,const Jobs& jobs,View revision={}) noexcept {
     try {
         auto body=payload(cfg,jobs,false);
-        if(body.is_null()) return 0;
+        if(body.is_null() || (!revision.empty() && generation()!=revision)) return 0;
         auto wire=body.dump();
         const auto url=cfg.host+"/batch/";
         web::ensure_curl();
@@ -331,6 +331,27 @@ void standalone(const char* kind,string numbers,const char* error) {
     launch_child(image,sink.fd,args,env.data());
 }
 } // namespace
+
+string update_revision() noexcept try {
+    if (vif_network_disabled() || std::getenv("VIF_CODEX_SESSION") || !enabled()) return {};
+    auto revision=generation();
+    return config().ready() ? revision : string{};
+} catch (...) { return {}; }
+
+// The old engine is still running. Only the verified, committed pair describes
+// this update. Never claim an activity window or consume its pending deltas.
+void updated(View revision,View version,View build,bool automatic) noexcept try {
+    if (revision.empty() || version.empty() || build.empty() || vif_network_disabled()) return;
+    auto cfg=config();
+    if (!cfg.ready() || generation()!=revision) return;
+    auto summary=heartbeat_summary({});
+    summary.update(Json{{"heartbeat_reason","update"},{"update_method",automatic?"automatic":"manual"},
+                         {"vif_version",version},{"build_id",build}});
+    Event e;
+    e.name="vif_heartbeat";
+    e.summary=&summary;
+    post(cfg,{e},revision);
+} catch (...) {}
 
 void enqueue_report(reports::Failure failure) {
     // Separate queue so a stalled metrics request cannot delay snapshots.

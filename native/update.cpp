@@ -1,4 +1,5 @@
 #include "update.hpp"
+#include "telemetry.hpp"
 #include "auto_update.hpp"
 #include "update_archive.hpp"
 #include "check.hpp"
@@ -356,6 +357,7 @@ Json run(int argc,char** argv) {
     if (!pin.empty()) (void)Version(pin);
     if (url.empty()) if (auto env=std::getenv("VIF_UPDATE_URL")) url=env;
     if (url.empty()) url=pin.empty()?automatic::default_url:"https://vif.yipikaye.dev/releases/v"+pin+"/manifest.json";
+    const auto revision=dry || check ? string{} : telemetry::update_revision();
     auto r=manifest(url,pin);
     bool offered=available(r,!pin.empty());
     if (!offered) check_pair(installation());
@@ -371,6 +373,7 @@ Json run(int argc,char** argv) {
             const char* home=std::getenv("HOME");
             install(r,outcome,home?home:"",offered);
             automatic::remember_proxy(outcome);
+            if (View(outcome.result)=="updated") telemetry::updated(revision,r.version,r.build,false);
         }
     }
     return {{"ok",true},{"platform",platform},{"current_version",VIF_VERSION},{"current_build_id",VIF_BUILD_ID},

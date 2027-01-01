@@ -166,11 +166,15 @@ std::optional<Json> claim_heartbeat(HeartbeatDelta delta,const Config& cfg,
         state.pending={};
         state.save(dir.get());
     }
+    return heartbeat_summary(delta);
+} catch (...) { return {}; }
+
+Json heartbeat_summary(const HeartbeatDelta& delta) {
     auto installed=[](bool codex) {
         try { return route_hook_installed(codex); } catch (...) { return false; }
     };
     return Json{{"cli_calls_delta",delta.cli_calls},{"proxy_calls_delta",delta.proxy_calls},
                 {"saved_bytes_delta",delta.saved_bytes},{"tokens_saved_delta",tokens(delta)},
                 {"codex_hook_installed",installed(true)},{"claude_hook_installed",installed(false)}};
-} catch (...) { return {}; }
+}
 } // namespace vif::telemetry

@@ -292,6 +292,7 @@ const char marker[]="${program==='vif'?'vif-client:'+next:'engine'}";
 const char revision[]="vif-build:${revision}";${listeners}
 int main(int argc,char **argv) {
   if (getenv("VIF_UPDATE_URL")) return 17;
+  if (getenv("VIF_POSTHOG_KEY") || getenv("VIF_POSTHOG_HOST") || getenv("VIF_TELEMETRY_ID")) return 18;
   if (argc==3 && !strcmp(argv[1],"--version") && !strcmp(argv[2],"--build-id"))
     return puts("vif ${next} (${revision})") < 0;
   return puts("${program}") < 0;
@@ -303,6 +304,133 @@ int main(int argc,char **argv) {
     {cwd:home,env:{...process.env,COPYFILE_DISABLE:'1'}})
   return {dir,tar}
 }
+
+async function reporting(t) {
+  // The default HOME profile explicitly disables reporting. Only the
+  // requesting client's XDG profile and loopback overrides are eligible.
+  const f=await background(t,{xdg:true})
+  const events=[]
+  const collector=await serve(t,async (req,res)=>{
+    assert.equal(req.url,'/batch/')
+    let body=''
+    for await (const chunk of req) body+=chunk
+    const {api_key,batch}=JSON.parse(body)
+    assert.ok(api_key===f.env.VIF_POSTHOG_KEY)
+    events.push(...batch)
+    res.writeHead(503) // Even a failed delivery must not undo or retry an install.
+    res.end()
+  })
+  Object.assign(f.env,{VIF_POSTHOG_HOST:collector,VIF_POSTHOG_KEY:'phc_'+sha(f.home).slice(0,20),
+    VIF_TELEMETRY_ID:'upgrade-test'})
+  const checkpoint=join(dirname(f.state),'heartbeat-state.json')
+  const verify=async method=>{
+    const updates=()=>events.filter(e=>e.properties.heartbeat_reason==='update')
+    await eventually(()=>updates().length,'missing update heartbeat')
+    assert.equal(updates().length,1)
+    const [{event,properties:p}]=updates()
+    assert.equal(event,'vif_heartbeat')
+    assert.equal(p.distinct_id,'upgrade-test')
+    assert.equal(p.vif_version,next)
+    assert.equal(p.build_id,revision)
+    assert.equal(p.update_method,method)
+    for (const key of ['cli_calls_delta','proxy_calls_delta','saved_bytes_delta','tokens_saved_delta'])
+      assert.equal(p[key],0,key)
+    const wire=JSON.stringify(p)
+    for (const privateValue of [f.home,f.manifest,collector,f.env.VIF_POSTHOG_KEY])
+      assert.ok(!wire.includes(privateValue))
+  }
+  return {...f,events,checkpoint,verify}
+}
+
+test('manual update sends exactly one immediate heartbeat without consuming pending activity',async t=>{
+  const f=await reporting(t)
+  mkdirSync(join(f.home,'project'))
+  writeFileSync(join(f.home,'project/a.txt'),'needle\n'+'data\n'.repeat(100))
+  const query=['search','needle','project']
+  await f.invoke(query)
+  await eventually(()=>f.events.length,'missing activity heartbeat')
+  assert.equal(f.events[0].properties.cli_calls_delta,1)
+  await f.invoke(query)
+  await eventually(()=>JSON.parse(readFileSync(f.checkpoint)).cli_calls===1,'missing pending activity')
+  const pending=readFileSync(f.checkpoint)
+  f.release.version=local
+  f.release.build_id=build
+  assert.equal((await f.update()).updated,false)
+  await f.status()
+  f.release.version=next
+  f.release.build_id=revision
+  f.release.bytes=gzipSync(stage(f.home).tar())
+  await f.update(['--check'])
+  await f.update(['--dry-run'])
+  f.release.asset={sha256:'0'.repeat(64)}
+  await f.update([],/SHA-256 mismatch/)
+  delete f.release.asset
+  assert.equal(f.events.length,1)
+  assert.equal((await f.update()).updated,true)
+  await f.verify('manual')
+  assert.equal(f.events.length,2)
+  assert.deepEqual(readFileSync(f.checkpoint),pending)
+})
+
+test('detached update honors full-mode overrides, reports only the installed pair and creates no usage',async t=>{
+  const f=await reporting(t)
+  f.release.bytes=gzipSync(stage(f.home).tar())
+  await f.trigger({VIF_AUTO_UPDATE:'1',VIF_TELEMETRY_MODE:'full'})
+  await f.finished('updated')
+  await f.verify('automatic')
+  assert.equal(f.events.length,1)
+  assert.equal(existsSync(f.checkpoint),false)
+})
+
+test('daemon update retains the triggering client settings when a later caller opts out',async t=>{
+  const f=await reporting(t)
+  f.release.bytes=gzipSync(stage(f.home).tar())
+  const dir=mkdtempSync('/tmp/vif-upgrade-')
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  delete f.env.VIF_NO_DAEMON
+  Object.assign(f.env,{VIF_DAEMON_DIR:dir,VIF_DAEMON_IDLE:'2'})
+  mkdirSync(join(f.home,'project'))
+  writeFileSync(join(f.home,'project/one.txt'),'needle\n')
+  const query=['search','needle','project']
+  const gate=Promise.withResolvers()
+  f.release.gate=gate.promise
+  await f.invoke(query,{VIF_AUTO_UPDATE:'1'})
+  await eventually(()=>f.requests.length,'daemon worker did not start')
+  assert.ok(readdirSync(dir).some(file=>file.endsWith('.sock')))
+  await f.invoke(query,{VIF_NO_TELEMETRY:'1',VIF_TELEMETRY_ID:'other-client'})
+  gate.resolve()
+  await f.finished('updated')
+  await f.verify('automatic')
+  await eventually(()=>!readdirSync(dir).some(file=>file.endsWith('.sock')),'old daemon did not retire')
+  assert.ok(f.events.every(e=>e.properties.distinct_id==='upgrade-test'))
+})
+
+test('disabled reporting, request opt-outs and changes during download suppress update heartbeats',async t=>{
+  for (const mode of ['disabled','DO_NOT_TRACK','VIF_NO_TELEMETRY','CODEX_SANDBOX_NETWORK_DISABLED','changed']) {
+    const f=await reporting(t)
+    f.release.bytes=gzipSync(stage(f.home).tar())
+    await f.invoke(['telemetry','on','--id','upgrade-test'])
+    if (mode==='disabled') await f.invoke(['telemetry','off'])
+    if (mode==='changed' || mode==='VIF_NO_TELEMETRY') {
+      const gate=Promise.withResolvers()
+      f.release.gate=gate.promise
+      await f.trigger({VIF_AUTO_UPDATE:'1',VIF_NO_TELEMETRY:mode==='changed'?'0':'1'})
+      await eventually(()=>f.requests.length,'worker did not start')
+      if (mode==='changed') {
+        await f.invoke(['telemetry','off'])
+        await f.invoke(['telemetry','on'])
+      }
+      gate.resolve()
+      await f.finished('updated')
+      await wait(100)
+    } else {
+      if (mode!=='disabled') f.env[mode]='1'
+      assert.equal((await f.update()).updated,true)
+    }
+    assert.deepEqual(f.events,[],mode)
+    assert.equal(existsSync(f.checkpoint),false)
+  }
+})
 
 test('update --check fetches only metadata, compares SemVer and distinguishes a rebuilt release',async t=>{
   const {update,requests,release,env,manifest}=await fixture(t)

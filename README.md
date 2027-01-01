@@ -23,7 +23,9 @@ On macOS arm64, the **36 KiB C launcher** links only to `libSystem`. It handles 
 ## Install
 
 - **Source builds and manual installs** (including [`packaging/install.sh`](packaging/install.sh)) leave remote telemetry and automatic failure snapshots off by default.
-- **The hosted one-line installer** at [vif.yipikaye.dev/install.sh](https://vif.yipikaye.dev/install.sh) sends an install ping and enables 5-minute heartbeat telemetry, local failure snapshots and redacted automatic failure summaries by default. Heartbeats only report new activity.
+- **The hosted one-line installer** at [vif.yipikaye.dev/install.sh](https://vif.yipikaye.dev/install.sh) sends an install ping and enables 5-minute heartbeat telemetry, local failure snapshots and redacted automatic failure summaries by default. Usage heartbeats only report new activity.
+
+With reporting enabled, each successful manual or automatic Vif update also sends an immediate heartbeat with the installed version and build ID. It leaves usage counts and the five-minute timer unchanged.
 
 To skip telemetry setup, end the hosted command with `| DO_NOT_TRACK=1 sh` or `| VIF_NO_TELEMETRY=1 sh`. Use `| VIF_AUTO_BUGREPORT=0 sh` to skip only failure reports. After installation, `vif telemetry off` stops remote reporting. Local snapshots have a [separate setting](docs/queries.md#automatic-failure-reports).
 
