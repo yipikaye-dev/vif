@@ -33,7 +33,11 @@ With all three release archives and their checksum files in `dist/`, run `sh pac
 
 Use `sh packaging/bump.sh X.Y.Z` or `sh packaging/bump.sh X.Y.Z-beta.N` from a checkout. The script checks and updates CMake, the installer, the Homebrew template and current release references, then prints a diff summary and the local commit, tag and packaging commands for review. Run `sh packaging/version.sh` to see the full version. CMake keeps the numeric project version separate from the optional beta suffix.
 
-After packaging, run `node packaging/manifest.mjs dist/release-0.6.7` in the pinned checkout. This verifies the checksum sidecars and embedded launcher IDs, then writes `manifest.json` for the platforms present. The URLs refer to the intended release host. This command publishes nothing.
+After packaging, run `node packaging/manifest.mjs dist/release-0.6.7` in the pinned checkout. This verifies the checksum sidecars, engine release IDs and matching launcher identities, then writes `manifest.json` for the platforms present. The URLs refer to the intended release host. This command publishes nothing.
+
+The launcher delegates version queries to its sibling engine. Its embedded ID tracks the launcher sources and local protocol. With the same toolchain and signing inputs, an engine-only change leaves the launcher byte-identical. Both `vif update` and `packaging/install.sh` keep that executable in place. A changed signature or launcher still requires replacement.
+
+Older updaters check the launcher for a release-specific build ID. To migrate those installations, serve a one-time bridge built with `VIF_LEGACY_LAUNCHER=ON sh packaging/release.sh build-bridge dist/bridge` on the old update feed, or reinstall once with the current installer. Keep bridge artifacts separate from regular releases. The bridge updater accepts stable launchers on subsequent upgrades.
 
 [The release workflow](../.github/workflows/release.yml) supports manual runs that produce test artifacts only. To publish, use an unused version tag matching CMake on a tested commit with a tracked, nonempty `LICENSE`. The workflow verifies the license and checksums, then publishes three tarballs, their SHA-256 files and the generated Homebrew formula. Beta tags create prereleases. Only the publication job has write access. A retry can finish a draft and leaves published releases alone.
 

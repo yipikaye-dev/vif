@@ -52,6 +52,7 @@ fi
 short=$(printf '%.12s' "$revision")
 cmake -S . -B "$build" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
     "-DVIF_BUILD_ID:STRING=$override" \
+    "-DVIF_LEGACY_LAUNCHER:BOOL=${VIF_LEGACY_LAUNCHER:-OFF}" \
     -DVIF_ENABLE_PDF=OFF -DVIF_STANDALONE=ON "-DNODE_EXECUTABLE:FILEPATH=$node_bin" "$@"
 cmake --build "$build" --parallel 4 --target vif
 VIF_REQUIRE_HTTP2=1 ctest --test-dir "$build" --output-on-failure --no-tests=error
@@ -71,7 +72,7 @@ for program in vif vifd; do
     bin="$stage/$name/$program"
     cp "$stage/install/bin/$program" "$bin"
     if [ "$target" = macos-arm64 ]; then
-        lipo -verify_arch arm64 "$bin"
+        lipo "$bin" -verify_arch arm64
         # Only the engine needs C++. Neither binary may load curl eagerly.
         otool -L "$bin" | awk -v engine="$program" 'NR>1 {seen[$1]++; n++}
             END {cxx=(engine=="vifd")

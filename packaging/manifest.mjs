@@ -26,10 +26,15 @@ for (const target of ['macos-arm64','linux-arm64','linux-x86_64']) {
   const sha256=createHash('sha256').update(data).digest('hex')
   if (read(file+'.sha256').toString()!==sha256+'  '+file+'\n')
     throw Error('SHA-256 mismatch for '+file)
-  // Check the statically embedded launcher metadata even on a different host.
-  // The release script has already run both executables on their own platform.
-  const client=execFileSync('tar',['-xzOf','-',name+'/vif'],{input:data,maxBuffer:4<<20})
-  if (!client.includes('vif-build:'+build_id+'\0') || !client.includes('vif-client:'+version+'\0'))
+  // Check both identities offline, including archives for other platforms.
+  const member=(file,maxBuffer)=>execFileSync('tar',['-xzOf','-',name+'/'+file],{input:data,maxBuffer})
+  const client=member('vif',4<<20).toString('latin1')
+  const engine=member('vifd',64<<20)
+  const abi=client.match(/vif-client:([0-9]+)\0/)?.[1]
+  const id=client.match(/vif-build:([0-9a-f]{12})\0/)?.[1]
+  const pinned=client.includes('vif-client:'+version+'\0') && id===build_id
+  const stable=abi && id && engine.includes('vif-listener-v1:'+abi+'@'+id+'\0')
+  if (!(stable || pinned) || !engine.includes('vif-listener-v1:'+version+'@'+build_id+'\0'))
     throw Error('Release does not match this checkout: '+file)
   platforms[target.replace('macos','darwin')]={package:name,
     url:'https://vif.yipikaye.dev/releases/v'+version+'/'+file,sha256,bytes:data.length}

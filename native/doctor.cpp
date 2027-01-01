@@ -133,6 +133,18 @@ struct Binary {
 #endif
         require(!arch.empty());
     }
+    bool accepts(const string& version,const string& build) const {
+        const string marker="vif-listener-v1:"+version+"@"+build+'\0';
+        char block[65536];
+        for (size_t pos=0; pos<size_t(info.st_size) && pos<(64u<<20);) {
+            const size_t size=std::min(sizeof(block),size_t(info.st_size)-pos);
+            read_at(pos,block,size);
+            if (std::string_view(block,size).find(marker)!=string::npos) return true;
+            if (size<=marker.size()) break;
+            pos+=size-marker.size()+1;
+        }
+        return false;
+    }
     void client_metadata(string& version, string& build) const {
         string data(std::min<size_t>(info.st_size,4u<<20),'\0');
         read_at(0,data.data(),data.size());
@@ -156,7 +168,15 @@ void image(Report& report, const fs::path& path, bool client) {
     try {
         Binary bin(path);
         string version = VIF_VERSION, build = VIF_BUILD_ID;
-        if (client) bin.client_metadata(version,build);
+        if (client) {
+            bin.client_metadata(version,build);
+            // A stable launcher reports its sibling's release. Check the
+            // source ID independently, without executing a candidate client.
+            if (version==VIF_CLIENT_ABI && build==VIF_CLIENT_ID) {
+                version=VIF_VERSION;
+                build=VIF_BUILD_ID;
+            }
+        }
         string libs;
         for (const auto& name : bin.libs) libs += (libs.empty() ? "" : ", ") + name;
         if (libs.empty()) libs="static";
@@ -555,10 +575,18 @@ bool route_hook_installed(bool codex) {
 
 string executable_arch(const fs::path& binary) { return Binary(binary).arch; }
 
-bool launcher_matches(const fs::path& binary, const string& expected_version, const string& expected_build) {
-    string version, build;
-    Binary(binary).client_metadata(version,build);
-    return version==expected_version && build==expected_build;
+bool release_pair_matches(const fs::path& directory, const string& version, const string& build) {
+    Binary client(directory/"vif"), engine(directory/"vifd");
+    string abi,id,other,revision;
+    client.client_metadata(abi,id);
+    engine.client_metadata(other,revision);
+    if (client.arch!=engine.arch || (abi==other && id==revision)) return false;
+    // Old releases carried the exact target release in the launcher.
+    if (abi==version && id==build) return true;
+    // For a stable launcher the staged engine must attest to BOTH identities.
+    // Compare against the incoming launcher, which may itself have changed.
+    return !abi.empty() && abi.find_first_not_of("0123456789")==string::npos && id.size()==12 &&
+           engine.accepts(abi,id) && engine.accepts(version,build);
 }
 
 // Only re-exec an engine that understands the inherited listener. Check
@@ -570,16 +598,7 @@ bool supports_proxy_handover(const fs::path& directory) {
         if (file->info.st_uid!=geteuid() || (file->info.st_mode & 0022)) return false;
     string version,build;
     client.client_metadata(version,build);
-    const string marker="vif-listener-v1:"+version+"@"+build+'\0';
-    char block[65536];
-    for (size_t pos=0; pos<size_t(engine.info.st_size) && pos<(64u<<20);) {
-        const size_t size=std::min(sizeof(block),size_t(engine.info.st_size)-pos);
-        engine.read_at(pos,block,size);
-        if (std::string_view(block,size).find(marker)!=string::npos) return true;
-        if (size<=marker.size()) break;
-        pos+=size-marker.size()+1;
-    }
-    return false;
+    return engine.accepts(version,build);
 }
 
 Json doctor_report() { return inspect().json(); }

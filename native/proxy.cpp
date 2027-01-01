@@ -1,4 +1,5 @@
 #include "proxy.hpp"
+#include "ipc.h"
 #include "telemetry.hpp"
 #include "error_class.hpp"
 #include "proxy_store.hpp"
@@ -21,6 +22,8 @@
 
 namespace vif::proxy {
 namespace {
+// Running proxies recognize the on-disk pair by its launcher markers.
+__attribute__((used)) static const char handover_client[]="vif-listener-v1:" VIF_CLIENT_ABI "@" VIF_CLIENT_ID;
 __attribute__((used)) static const char handover_version[]="vif-listener-v1:" VIF_VERSION "@" VIF_BUILD_ID;
 using namespace std::chrono;
 struct Options {

@@ -78,6 +78,29 @@ for(const target of ['macos-arm64','linux-x86_64','linux-arm64']) {
   })
 }
 
+test('engine-only upgrade keeps the identical executable launcher in place',t=>{
+  const {bin,run}=fixture(t)
+  assert.equal(run().status,0)
+  const launcher=join(bin,'vif'), engine=join(bin,'vifd')
+  writeFileSync(engine,'previous engine')
+  const before=statSync(launcher), oldEngine=statSync(engine)
+  const result=run()
+  assert.equal(result.status,0,result.stderr)
+  assertInstalled(bin)
+  assert.equal(statSync(launcher).ino,before.ino)
+  assert.equal(statSync(launcher).ctimeMs,before.ctimeMs)
+  assert.notEqual(statSync(engine).ino,oldEngine.ino)
+})
+
+test('installer replaces an identical launcher without execute permission',t=>{
+  const {bin,run}=fixture(t)
+  mkdirSync(bin,{recursive:true})
+  writeFileSync(join(bin,'vif'),binaries.vif,{mode:0o600})
+  const result=run()
+  assert.equal(result.status,0,result.stderr)
+  assertInstalled(bin)
+})
+
 test('installer accepts a pinned digest and explicit repository and directory',t=>{
   const {home,run,requests,archive,hash}=fixture(t)
   rmSync(archive+'.sha256')

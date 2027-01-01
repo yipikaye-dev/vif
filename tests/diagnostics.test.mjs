@@ -11,7 +11,7 @@ import {chmodSync, copyFileSync, mkdtempSync, mkdirSync, readFileSync, statSync,
 import {binary, cliTimeout} from './mcp.mjs'
 
 function fixture(t) {
-  // macOS has only 104 bytes for a socket pathname, including the build ID.
+  // macOS has only 104 bytes for a socket pathname, including the engine revision.
   const home=mkdtempSync('/tmp/vif-diag-')
   t.after(()=>rmSync(home,{recursive:true,force:true}))
   const cwd=join(home,'project'), log=join(home,'events.jsonl')
@@ -50,19 +50,22 @@ test('doctor on a fresh standalone install treats optional features as informati
   for (const dir of ['.local','.cache/vif','.codex','.claude','sock']) assert(!existsSync(join(home,dir)))
 })
 
-test('a lone launcher can identify itself and report the missing engine',t=>{
-  const {home,options,run}=fixture(t)
+test('a lone launcher reports the missing engine without inventing a release',t=>{
+  const {home,options}=fixture(t)
   const launcher=join(home,'vif')
   copyFileSync(binary,launcher)
-  assert.equal(execFileSync(launcher,['--build-id'],options),run('--build-id'))
+  assert.throws(()=>execFileSync(launcher,['--build-id'],options),e=>e.status===127)
   assert.throws(()=>execFileSync(launcher,['doctor','--json'],options),e=>{
     const report=JSON.parse(e.stdout)
     assert.equal(e.status,1)
     assert.equal(report.status,'FAIL')
     assert.equal(byName(report).vifd.status,'FAIL')
-    assert.equal(report.build_id,run('--build-id').trim())
+    assert.equal(report.version,'unknown')
+    assert.equal(report.build_id,'unknown')
     return true
   })
+  copyFileSync(launcher,join(home,'vifd'))
+  assert.throws(()=>execFileSync(launcher,['--version'],options),e=>e.status===127)
 })
 
 test('doctor fails on a missing, wrong-version or mismatched-build launcher without executing it',t=>{

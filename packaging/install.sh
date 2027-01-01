@@ -62,11 +62,11 @@ archive=$name.tar.gz
 base=https://github.com/$repository/releases/download/v$version
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/vif.XXXXXXXX")
 stage=
-installing=no
+installing_pair=no
 cleanup() {
     # If only the engine was replaced, put back the previous pair. Check the
     # staged names so a signal between renames cannot undo a completed update.
-    if [ "$installing" = yes ] && [ -f "$stage/vif" ] && [ ! -f "$stage/vifd" ]; then
+    if [ "$installing_pair" = yes ] && [ -f "$stage/vif" ] && [ ! -f "$stage/vifd" ]; then
         if [ -f "$stage/previous" ]; then
             mv -f "$stage/previous" "$bin_dir/vifd"
         else
@@ -116,10 +116,15 @@ for program in vif vifd; do
     chmod 755 "$stage/$program"
 done
 
-# Rename on the destination filesystem. A new launcher must never be visible
-# before its engine. Keep a hard link for rollback without copying a live binary.
-if [ -f "$bin_dir/vifd" ]; then ln "$bin_dir/vifd" "$stage/previous"; fi
-installing=yes
+# Preserve the LaunchAgent executable's identity on engine-only upgrades.
+# Only a two-file upgrade needs a rollback link between the atomic renames.
+if [ ! -L "$bin_dir/vif" ] && [ -f "$bin_dir/vif" ] && [ -x "$bin_dir/vif" ] &&
+    cmp -s "$bin_dir/vif" "$stage/vif"; then
+    installing_pair=no
+else
+    if [ -f "$bin_dir/vifd" ]; then ln "$bin_dir/vifd" "$stage/previous"; fi
+    installing_pair=yes
+fi
 mv -f "$stage/vifd" "$bin_dir/vifd"
-mv -f "$stage/vif" "$bin_dir/vif"
+if [ "$installing_pair" = yes ]; then mv -f "$stage/vif" "$bin_dir/vif"; fi
 printf 'Installed vif %s and vifd in %s\n' "$version" "$bin_dir"

@@ -1,8 +1,15 @@
 #define _GNU_SOURCE
 #include "daemon_start.h"
 
-__attribute__((used)) static const char client_version[] = "vif-client:" VIF_VERSION;
-__attribute__((used)) static const char client_build[] = "vif-build:" VIF_BUILD_ID;
+// Older updaters require a release-pinned marker in their transition archive.
+// Normal launchers identify the client protocol and source, never the release.
+#ifdef VIF_LEGACY_VERSION
+__attribute__((used)) static const char client_version[] = "vif-client:" VIF_LEGACY_VERSION;
+__attribute__((used)) static const char client_build[] = "vif-build:" VIF_LEGACY_BUILD;
+#else
+__attribute__((used)) static const char client_version[] = "vif-client:" VIF_CLIENT_ABI;
+__attribute__((used)) static const char client_build[] = "vif-build:" VIF_CLIENT_ID;
+#endif
 
 static int enabled(const char *key) {
     const char *s=getenv(key);
@@ -106,12 +113,8 @@ static int request(int fd, int argc, char **argv, int notify) {
 }
 
 int main(int argc,char **argv) {
-    // Identify this launcher even when the engine is missing or mismatched.
-    if (argc==2 && !strcmp(argv[1],"--build-id"))
-        return puts(client_build+sizeof("vif-build:")-1)<0;
-    if (argc==2 && !strcmp(argv[1],"--version")) return puts("vif " VIF_VERSION)<0;
-    if (argc==3 && !strcmp(argv[1],"--version") && !strcmp(argv[2],"--build-id"))
-        return puts("vif " VIF_VERSION " (" VIF_BUILD_ID ")")<0;
+    // Release identity belongs to the sibling engine. Version probes use the
+    // direct exec path below without contacting or starting a daemon.
     const char *trace=getenv("VIF_DAEMON_TRACE");
     unsigned long long entered=trace && !strcmp(trace,"timing") ? micros() : 0;
     // Explicit daemon tracing measures the actual IPC path. NO_DAEMON
@@ -134,6 +137,11 @@ int main(int argc,char **argv) {
     if (!vif_image(engine)) return completed<0?127:completed;
     char *slash=strrchr(engine,'/');
     if (!slash || slash-engine+6>(int)sizeof(engine)) return completed<0?127:completed;
+    // A pair containing two copies of the launcher must never exec-loop.
+    if (!strcmp(slash+1,"vifd")) {
+        fputs("vif: expected the engine at vifd\n",stderr);
+        return 127;
+    }
     strcpy(slash+1,"vifd");
     // init records the front end's resolved filename, including renamed clients.
     if (argc>1 && !strcmp(argv[1],"init")) {
@@ -190,8 +198,8 @@ int main(int argc,char **argv) {
     // No engine is available to produce the normal diagnostic report.
     if (argc>1 && !strcmp(argv[1],"doctor")) {
         if (argc==3 && !strcmp(argv[2],"--json")) {
-            puts("{\"ok\":false,\"status\":\"FAIL\",\"version\":\"" VIF_VERSION "\","
-                 "\"build_id\":\"" VIF_BUILD_ID "\",\"checks\":[{\"name\":\"vifd\","
+            puts("{\"ok\":false,\"status\":\"FAIL\",\"version\":\"unknown\","
+                 "\"build_id\":\"unknown\",\"checks\":[{\"name\":\"vifd\","
                  "\"status\":\"FAIL\",\"detail\":\"Engine missing or not executable\","
                  "\"fix\":\"Reinstall vif and vifd from the same release\"}]}");
         } else {

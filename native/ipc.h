@@ -15,6 +15,8 @@
 #include <libproc.h>
 #endif
 
+// Increment when the local wire protocol changes incompatibly.
+#define VIF_CLIENT_ABI "1"
 #define VIF_FRAME (2u << 20)
 #define VIF_INPUT 256u
 #define VIF_UPDATE_KEYS "VIF_AUTO_UPDATE","VIF_NO_AUTO_UPDATE","VIF_UPDATE_URL","VIF_UPDATE_INTERVAL_SECONDS"
@@ -82,13 +84,13 @@ static inline int vif_endpoint(struct sockaddr_un *addr, const char *engine) {
 #ifdef __APPLE__
     addr->sun_len=sizeof(*addr);
 #endif
-    // Make the build explicit even on filesystems with coarse timestamps.
+    // Separate wire versions. The engine inode and change time identify the install.
     // Keep room for the private directory under Darwin's 104-byte limit.
     unsigned long long rev=((unsigned long long)changed.tv_sec<<32) |
                            (unsigned long long)changed.tv_nsec;
     rev^=(unsigned long long)st.st_dev*0x9e3779b97f4a7c15ULL;
     int len=snprintf(addr->sun_path,sizeof(addr->sun_path),"%s/%s-%llx-%llx.sock",dir,
-        VIF_BUILD_ID,(unsigned long long)st.st_ino,rev);
+        VIF_CLIENT_ABI,(unsigned long long)st.st_ino,rev);
     return len>0 && len<(int)sizeof(addr->sun_path);
 }
 

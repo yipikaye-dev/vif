@@ -211,11 +211,10 @@ struct Stage {
             if (executable_arch(dir/name)!=arch) throw runtime_error("Incorrect executable architecture");
         // Both programs report the same version. Reject swapped or duplicate
         // executables before invoking either of them.
-        if (!launcher_matches(dir/"vif",release.version,release.build) ||
-            launcher_matches(dir/"vifd",release.version,release.build))
+        if (!release_pair_matches(dir,release.version,release.build))
             throw runtime_error("Release launcher identity or build ID mismatch");
         auto expected="vif "+release.version+" ("+release.build+")\n";
-        for (auto name:{"vif","vifd"}) verify_release_binary(dir/name,expected);
+        for (auto name:{"vifd","vif"}) verify_release_binary(dir/name,expected);
     }
 };
 
@@ -239,8 +238,27 @@ fs::path installation() {
 }
 
 void check_pair(const fs::path& parent) {
-    if (!launcher_matches(parent/"vif",VIF_VERSION,VIF_BUILD_ID))
+    if (!release_pair_matches(parent,VIF_VERSION,VIF_BUILD_ID))
         throw runtime_error("Installed vif and vifd do not match. Reinstall the pair together");
+}
+
+// Compare the actual signed bytes, not just the launcher source ID. Even
+// creating a rollback hard link would change the existing launcher's ctime.
+bool identical_launcher(int installed,int staged,off_t size) {
+    constexpr int flags=O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK;
+    local::Descriptor a(openat(installed,"vif",flags)), b(openat(staged,"vif",flags));
+    struct stat st{};
+    if (a.get()<0 || fstat(b.get(),&st)) throw runtime_error("Cannot compare launchers");
+    if (st.st_size!=size) return false;
+    char left[16384],right[16384];
+    for (off_t pos=0; pos<size;) {
+        auto n=std::min<off_t>(size-pos,sizeof(left));
+        if (pread(a.get(),left,n,pos)!=n || pread(b.get(),right,n,pos)!=n)
+            throw runtime_error("Cannot read launcher for comparison");
+        if (memcmp(left,right,n)) return false;
+        pos+=n;
+    }
+    return true;
 }
 
 void swap_pair(const fs::path& parent,const Release& release,Outcome& outcome,const std::function<bool()>& authorized) {
@@ -269,18 +287,20 @@ void swap_pair(const fs::path& parent,const Release& release,Outcome& outcome,co
     if (authorized && !authorized()) { outcome.result="cancelled"; return; }
     local::Descriptor staged(open(stage.dir.c_str(),O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW));
     int src=staged.get();
+    const bool keep=identical_launcher(fd,src,launcher.st_size);
     const auto client_now=inspect("vif"), engine_now=inspect("vifd");
     if (!vif_same_revision(&launcher,&client_now) || !vif_same_revision(&engine,&engine_now))
         throw runtime_error("Installation changed while verifying the update");
     // Same-filesystem renames keep each pathname valid. Retain the old engine
     // until the launcher is committed. The daemon's revision check drains its
-    // current frame then retires, and new clients use a build-scoped socket.
+    // current frame then retires, and new clients use a revision-scoped socket.
     guard.emplace();
-    if (linkat(fd,"vifd",src,"previous-vifd",0) || linkat(fd,"vif",src,"previous-vif",0) ||
+    if (linkat(fd,"vifd",src,"previous-vifd",0) ||
+        (!keep && linkat(fd,"vif",src,"previous-vif",0)) ||
         renameat(src,"vifd",fd,"vifd"))
         throw runtime_error("Cannot replace installed vifd");
-    bool replaced=renameat(src,"vif",fd,"vif")==0;
-    if (replaced && (!fsync(fd) || errno==EINVAL || errno==ENOTSUP)) {
+    const bool replaced=!keep && renameat(src,"vif",fd,"vif")==0;
+    if ((keep || replaced) && (!fsync(fd) || errno==EINVAL || errno==ENOTSUP)) {
         outcome.result="updated";
         return;
     }

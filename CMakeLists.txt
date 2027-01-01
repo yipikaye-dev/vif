@@ -45,8 +45,22 @@ if(VIF_BUILD_ID)
 else()
   set(VIF_BUILD_ID "unknown")
 endif()
-set_source_files_properties(native/client.c main.cpp native/update.cpp native/auto_update.cpp native/auto_report.cpp native/telemetry.cpp native/doctor.cpp native/daemon.cpp native/wrap.cpp native/service.cpp native/proxy.cpp web/proxy_http.cpp
-  PROPERTIES COMPILE_DEFINITIONS "VIF_BUILD_ID=\"${VIF_BUILD_ID}\"")
+# Keep the launcher's identity independent of engine releases. Its source
+# fingerprint changes only when the launcher or a header it uses changes.
+option(VIF_LEGACY_LAUNCHER "Build a transition archive for release-pinned updaters" OFF)
+set(client_sources "")
+foreach(source client.c daemon_start.h ipc.h client_fast.h file_checks.h log_file.h)
+  set(path "${CMAKE_CURRENT_SOURCE_DIR}/native/${source}")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
+  file(SHA256 "${path}" digest)
+  string(APPEND client_sources "${digest}")
+endforeach()
+string(SHA256 client_hash "${client_sources}")
+string(SUBSTRING "${client_hash}" 0 12 VIF_CLIENT_ID)
+set_source_files_properties(native/client.c native/doctor.cpp native/proxy.cpp
+  PROPERTIES COMPILE_DEFINITIONS "VIF_CLIENT_ID=\"${VIF_CLIENT_ID}\"")
+set_property(SOURCE main.cpp native/update.cpp native/auto_update.cpp native/auto_report.cpp native/telemetry.cpp native/doctor.cpp native/daemon.cpp native/wrap.cpp native/service.cpp native/proxy.cpp web/proxy_http.cpp
+  APPEND PROPERTY COMPILE_DEFINITIONS "VIF_BUILD_ID=\"${VIF_BUILD_ID}\"")
 message(STATUS "Vif build ID: ${VIF_BUILD_ID}")
 set(VIF_SANITIZERS "" CACHE STRING "Comma-separated sanitizers, e.g. address,undefined or thread")
 option(VIF_LIBFUZZER "Build the boundary harness with Clang libFuzzer" OFF)
@@ -218,7 +232,9 @@ else()
   target_link_libraries(vifd PRIVATE PkgConfig::PCRE2)
 endif()
 add_executable(vif native/client.c)
-target_compile_definitions(vif PRIVATE VIF_VERSION="${VIF_VERSION}")
+if(VIF_LEGACY_LAUNCHER)
+  target_compile_definitions(vif PRIVATE VIF_LEGACY_VERSION="${VIF_VERSION}" VIF_LEGACY_BUILD="${VIF_BUILD_ID}")
+endif()
 add_dependencies(vif vifd)
 target_compile_features(vif PRIVATE c_std_11)
 # Keep the launcher in a single Mach-O text page. Preserve the normal
@@ -305,6 +321,7 @@ if(BUILD_TESTING)
     add_test(NAME vif-integration
       COMMAND "${CMAKE_COMMAND}" -E env "VIF_BIN=$<TARGET_FILE:vif>" "VIF_TEST_PDF=$<BOOL:${VIF_ENABLE_PDF}>"
               "VIF_TEST_ZSTD=$<BOOL:${VIF_HAS_ZSTD}>" "VIF_TEST_SANITIZED=${sanitized_build}"
+              "VIF_TEST_LEGACY_LAUNCHER=$<BOOL:${VIF_LEGACY_LAUNCHER}>"
               "${NODE_EXECUTABLE}" --test ${node_options} tests/mcp.test.mjs tests/daemon.test.mjs tests/client_fast.test.mjs tests/code.test.mjs tests/cli.test.mjs
               tests/keepalive.test.mjs tests/torture.test.mjs tests/shell_init.test.mjs tests/sdk.test.mjs
               tests/search_prefilter.test.mjs tests/search_parallel.test.mjs

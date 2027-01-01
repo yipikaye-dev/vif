@@ -123,7 +123,7 @@ async function mockService(t,{home,bin},health,label='test.vif.custom',program='
     <string>proxy</string><string>--listen</string><string>${addr}</string></array></dict></plist>`:
     `[Service]\nExecStart=:"${engine}" "proxy" "--listen" "${addr}"\nRestart=on-failure\n`
   writeFileSync(file,data,{mode:0o600})
-  return ()=>probes
+  return Object.assign(()=>probes,{file})
 }
 
 test('verified manual update defers active custom legacy services, persists the result and ignores other installs',async t=>{
@@ -272,17 +272,24 @@ async function inFlightProxy(t,bin,home,env) {
 
 // Build tiny native stand-ins so --version --build-id runs on both extracted
 // programs exactly as it does with a real release. Use distinct binary images.
-function stage(home) {
+function stage(home,clientId) {
   const name=packageName(next),dir=join(home,name)
   mkdirSync(join(dir,'docs'),{recursive:true})
   writeFileSync(join(dir,'docs/queries.md'),'extra archive member\n')
   for (const program of pair) {
     const path=join(dir,program)
+    if (clientId && program==='vif') {
+      copyFileSync(binary,path)
+      continue
+    }
+    const listeners=clientId?`
+const char client_listener[]="vif-listener-v1:1@${clientId}";
+const char engine_listener[]="vif-listener-v1:${next}@${revision}";`:''
     const input=`#include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 const char marker[]="${program==='vif'?'vif-client:'+next:'engine'}";
-const char revision[]="vif-build:${revision}";
+const char revision[]="vif-build:${revision}";${listeners}
 int main(int argc,char **argv) {
   if (getenv("VIF_UPDATE_URL")) return 17;
   if (argc==3 && !strcmp(argv[1],"--version") && !strcmp(argv[2],"--build-id"))
@@ -376,6 +383,60 @@ test('update pins the requested release, verifies a dry-run, then replaces both 
     assert.equal(sha(readFileSync(path)),sha(readFileSync(join(dir,program))))
     assert.equal(execFileSync(path,['--version','--build-id'],{encoding:'utf8'}),`vif ${next} (${revision})\n`)
   }
+})
+
+// Bridge releases still embed the release version in the launcher. Their
+// two-file update path is covered above, but they cannot reuse a launcher.
+const image=readFileSync(binary,'latin1')
+const bridge=process.env.VIF_TEST_LEGACY_LAUNCHER==='1'
+function stableClientId() {
+  assert.ok(image.includes('vif-client:1\0'))
+  const id=image.match(/vif-build:([0-9a-f]{12})\0/)?.[1]
+  assert.ok(id,'expected a stable launcher source ID')
+  return id
+}
+
+test('engine-only update preserves the launcher and managed service definition',{skip:bridge},async t=>{
+  const f=await fixture(t)
+  const service=await mockService(t,f,{managed:true,active_streams:1},'test.vif.stable','vif')
+  const launcher=join(f.bin,'vif'), engine=join(f.bin,'vifd')
+  const identity=path=>{
+    const {ino,ctimeNs}=statSync(path,{bigint:true})
+    return [ino,ctimeNs,sha(readFileSync(path))]
+  }
+  const before=[launcher,service.file].map(identity)
+  const {dir,tar}=stage(f.home,stableClientId())
+  f.release.bytes=gzipSync(tar())
+  const result=await f.update()
+  assert.equal(result.updated,true)
+  assert.equal(result.proxy_restart,'handover')
+  assert.equal(service(),1)
+  assert.deepEqual([launcher,service.file].map(identity),before)
+  assert.notEqual(statSync(engine).ino,f.previous[1][0])
+  assert.equal(sha(readFileSync(engine)),sha(readFileSync(join(dir,'vifd'))))
+  const version=execFileSync(launcher,['--version','--build-id'],{encoding:'utf8',timeout:cliTimeout(8000)})
+  assert.equal(version,`vif ${next} (${revision})\n`)
+})
+
+test('automatic engine-only update leaves the launcher in place',{skip:bridge},async t=>{
+  const f=await background(t)
+  const launcher=join(f.bin,'vif')
+  f.release.bytes=gzipSync(stage(f.home,stableClientId()).tar())
+  const before=statSync(launcher,{bigint:true})
+  await f.trigger({VIF_AUTO_UPDATE:'1'})
+  await f.finished('updated')
+  const after=statSync(launcher,{bigint:true})
+  assert.equal(after.ino,before.ino)
+  assert.equal(after.ctimeNs,before.ctimeNs)
+  assert.notEqual(statSync(join(f.bin,'vifd')).ino,f.previous[1][0])
+})
+
+test('update rejects a new engine built for a different stable launcher',{skip:bridge},async t=>{
+  const {home,update,release}=await fixture(t)
+  const id=stableClientId()
+  const wrongId=(id[0]==='0'?'1':'0')+id.slice(1)
+  release.bytes=gzipSync(stage(home,wrongId).tar())
+  await update([],/identity|build|launcher|client/i)
 })
 
 test('update rejects a bad digest before extraction, bad lengths, corrupt payloads and wrong builds',async t=>{
