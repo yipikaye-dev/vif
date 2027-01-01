@@ -509,7 +509,7 @@ test('update pins the requested release, verifies a dry-run, then replaces both 
     const path=join(bin,program)
     assert.notEqual(statSync(path).ino,previous[i][0])
     assert.equal(sha(readFileSync(path)),sha(readFileSync(join(dir,program))))
-    assert.equal(execFileSync(path,['--version','--build-id'],{encoding:'utf8'}),`vif ${next} (${revision})\n`)
+    assert.equal(execFileSync(path,['--version','--build-id'],{encoding:'utf8',env:{PATH:'/usr/bin:/bin'}}),`vif ${next} (${revision})\n`)
   }
 })
 
@@ -542,7 +542,7 @@ test('engine-only update preserves the launcher and managed service definition',
   assert.deepEqual([launcher,service.file].map(identity),before)
   assert.notEqual(statSync(engine).ino,f.previous[1][0])
   assert.equal(sha(readFileSync(engine)),sha(readFileSync(join(dir,'vifd'))))
-  const version=execFileSync(launcher,['--version','--build-id'],{encoding:'utf8',timeout:cliTimeout(8000)})
+  const version=execFileSync(launcher,['--version','--build-id'],{encoding:'utf8',env:{PATH:'/usr/bin:/bin'},timeout:cliTimeout(8000)})
   assert.equal(version,`vif ${next} (${revision})\n`)
 })
 
