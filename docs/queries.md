@@ -578,7 +578,7 @@ The report aligns usage by UTC day. Provider spend and prefix changes cover the 
 
 ## Diagnostics and telemetry
 
-**Source builds and manual installs**, including [`packaging/install.sh`](../packaging/install.sh), leave remote telemetry and automatic failure snapshots off by default. **The [hosted one-line installer](https://vif.yipikaye.dev/install.sh)** sends an install ping and enables 5-minute heartbeat telemetry, local snapshots and redacted automatic failure summaries by default. Heartbeats require new activity.
+**Source builds and manual installs**, including [`packaging/install.sh`](../packaging/install.sh), leave remote telemetry and automatic failure snapshots off by default. **The [hosted one-line installer](https://vif.yipikaye.dev/install.sh)** sends an install ping and enables 5-minute heartbeat telemetry, local snapshots and redacted automatic failure summaries by default. Idle check-ins require a separate opt-in.
 
 - Put `DO_NOT_TRACK=1` or `VIF_NO_TELEMETRY=1` on the installer’s `sh` to skip the ping and leave existing telemetry settings unchanged. `DO_NOT_TRACK=1` also disables background updates.
 - Use `VIF_AUTO_BUGREPORT=0 sh` after the pipe to keep heartbeats but disable automatic snapshots and failure summaries.
@@ -620,7 +620,7 @@ vif telemetry ping-install --method tarball --dry-run
 
 **Heartbeat mode** is the default when enabled. The hosted installer runs `vif telemetry ping-install --method curl` once when setup succeeds. Use `tarball` (default) or `brew` for other methods. Each invocation schedules one silent, best-effort `vif_install` with method, mode and automatic-report setting. Add `--dry-run` to inspect the event without sending it. Installation and activity events include version, build ID, OS, architecture and pseudonymous ID.
 
-The first eligible CLI or proxy call after setup can trigger `vif_heartbeat`. Vif then accumulates new activity until the first eligible call at least five minutes after the last attempt. It never scans past usage or sends on an idle timer. Each event adds two hook flags (`codex_hook_installed`, `claude_hook_installed`) and four counters to the common fields.
+The first eligible CLI or proxy call after setup can trigger `vif_heartbeat`. Vif then accumulates new activity until the first eligible call at least five minutes after the last attempt. It never scans past usage. By default it waits for more activity, even on an awake computer. Each event adds two hook flags (`codex_hook_installed`, `claude_hook_installed`) and four counters to the common fields.
 
 | Field | New activity since the last attempt |
 | --- | --- |
@@ -631,7 +631,7 @@ The first eligible CLI or proxy call after setup can trigger `vif_heartbeat`. Vi
 
 If the interval includes both shaped and holdout responses with measured output, Vif adds `floor(max(0, holdout mean − shaped mean) × shaped response count)` tokens. The estimate can include repeated context and does not establish billing savings.
 
-Workers share a locked checkpoint at `$XDG_STATE_HOME/vif/heartbeat-state.json` (default `~/.local/state/vif/heartbeat-state.json`). They update it before sending and never retry a failed delivery. Tests can override the 300-second default with `VIF_HEARTBEAT_INTERVAL_SECONDS`.
+Workers share a locked checkpoint at `$XDG_STATE_HOME/vif/heartbeat-state.json` (default `~/.local/state/vif/heartbeat-state.json`). They update it before sending. If a request might have reached the collector, Vif never replays it. Tests can override the 300-second default with `VIF_HEARTBEAT_INTERVAL_SECONDS`.
 
 `vif telemetry status` shows `heartbeat_interval_seconds` and `last_heartbeat_utc` (last attempt in ISO 8601 or null) offline. `vif telemetry test --dry-run` previews a [PostHog batch](https://posthog.com/docs/api/capture) with the key hidden. `vif telemetry test` explicitly sends a test event and waits for the HTTP result. Both modes use the same [automatic failure report setting](#automatic-failure-reports).
 
@@ -643,6 +643,22 @@ Workers share a locked checkpoint at `$XDG_STATE_HOME/vif/heartbeat-state.json` 
 
 Delivery is best effort. A full queue, inaccessible daemon or offline collector can drop events. Only aggregate counters and checkpoint metadata persist between heartbeat attempts. Standalone MCP calls, SDK and shell socket sessions are outside this coverage. Use the local usage log for a separate record. [Privacy details](../SECURITY.md#diagnostics-and-optional-reporting)
 
+### Background check-ins
+
+With saved heartbeat telemetry enabled, run `vif telemetry background on` once in a regular terminal to send check-ins even when Vif is idle. This is optional. Neither setup nor an upgrade turns it on.
+
+- `vif telemetry background status` checks consent (`enabled`), the job definition (`installed`) and the service manager (`running`) locally. A missing manager can yield `null`.
+- `vif telemetry background off` revokes background consent and removes the job. Ordinary activity reporting keeps its existing setting.
+- `vif telemetry off` blocks all reporting and tries to remove the job. Saving new telemetry settings invalidates background consent. Run `vif telemetry background on` again to authorize the new settings.
+
+Vif schedules a short check every five minutes with a per-user launchd job on macOS or a systemd user timer on Linux. This requires the default configuration and state directories and a working user service manager. Keep the installation at its current path. No key goes in the service definition. A shell-only opt-out applies to processes that inherit it. Use `vif telemetry off` for a persistent opt-out across sessions.
+
+If enough time has elapsed since the last activity report, a check sends the queued counts with `heartbeat_reason=flush`. A check that lands just before the five-minute window opens leaves that batch for the next eligible call or timer check, up to another five minutes with a running scheduler. Sleep, logout and network failures can delay delivery. Without queued calls, the check can send `heartbeat_reason=idle` with zero usage. Idle checks never postpone the first eligible activity report.
+
+A delayed report includes `last_activity_at_ms` when the original activity time is known. Background consent also allows `last_codex_hook_at_ms` after Vif observes a valid passive Codex hook. Both times are Unix milliseconds. Hook configuration alone never creates a hook timestamp. Neither timestamp identifies a command, file, prompt or Codex session.
+
+A scheduled batch stays queued if DNS resolution or connection establishment fails. Vif treats HTTP responses, timeouts and lost responses as final to avoid counting the same batch twice. Idle check-ins are best effort. A missing check-in alone cannot distinguish sleep from a stopped timer, disabled reporting or an unavailable collector.
+
 ### Watch Codex hooks and heartbeats
 
 Open a terminal on the same machine and run `vif debug --watch`. Leave it open while Codex runs a Vif command, such as `vif search TODO README.md`. The clock shows local time. Press Ctrl-C to stop. The watcher uses the current user's state directory. It needs no usage log, sends no test request and leaves reporting settings unchanged.
@@ -651,7 +667,10 @@ Open a terminal on the same machine and run `vif debug --watch`. Leave it open w
 | --- | --- |
 | `configured` or `missing` | Vif checks each global telemetry handler for the current executable. A routing hook alone is insufficient. Configuration does not establish trust or execution. |
 | `Codex PreToolUse fired` or `Codex PostToolUse fired` | The corresponding passive handler ran. A Bash tool can finish without calling Vif. |
-| `heartbeat queued` | Activity is pending. The next eligible call after the interval can send it. |
+| `heartbeat queued` | Activity is pending. The next eligible call or optional timer can send it. |
+| `flushing queued heartbeat` | The timer is sending accumulated counts. |
+| `sending idle heartbeat` | The timer is checking in with zero usage. |
+| `no connection, queued activity retained` | Vif kept the scheduled batch for a later attempt. |
 | `heartbeat accepted HTTP 200` | The collector returned a successful HTTP status. Downstream dashboards may take longer to update. |
 | `heartbeat failed` | The collector rejected the request or Vif could not complete it. Check the HTTP status or network access. |
 | `update heartbeat` | An upgrade triggered a separate attempt with zero usage. |
@@ -681,7 +700,7 @@ vif telemetry codex --
 
 This starts interactive Codex. For a single task use `vif telemetry codex -- exec 'Use vif search TODO README.md and report the matches'`. Arguments after `--` go directly to Codex. Normal model usage charges may apply. The launcher requires saved, enabled heartbeat settings and no exported `VIF_POSTHOG_KEY`. It leaves agent settings, sandbox permissions and provider URLs unchanged.
 
-Vif uses its standalone engine in this session. Each measured Vif CLI call adds one count. Only successful calls contribute positive input minus output bytes. On exit, the host adds those totals to its normal heartbeat window. If a heartbeat was just sent, the totals wait for eligible activity after the interval. There is no periodic upload during the session. Savings are estimates for Vif commands only. Codex chat, native tools, other sessions and the desktop app are outside this measurement.
+Vif uses its standalone engine in this session. Each measured Vif CLI call adds one count. Only successful calls contribute positive input minus output bytes. On exit, the host adds those totals to its normal heartbeat window. If a heartbeat was just sent, the totals wait for eligible activity or a background check after the interval. There is no periodic upload during the session. Savings are estimates for Vif commands only. Codex chat, native tools, other sessions and the desktop app are outside this measurement.
 
 If no calls were recorded, check that the shell uses the same Vif version, inherits `VIF_CODEX_SESSION`, can read the same saved settings and can write the session directory under `$TMPDIR` (default `/tmp`). A restricted profile may block any of these. Keep its permissions intact. A failed measurement leaves the command's output and exit code intact.
 

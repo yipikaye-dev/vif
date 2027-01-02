@@ -54,10 +54,20 @@ void add_to(uint64_t& dest,uint64_t amount) {
     dest+=std::min(amount,UINT64_MAX-dest);
 }
 
+void combine(HeartbeatDelta& delta,const HeartbeatDelta& p) {
+    add_to(delta.cli_calls,p.cli_calls);
+    add_to(delta.proxy_calls,p.proxy_calls);
+    add_to(delta.saved_bytes,p.saved_bytes);
+    add_to(delta.shaped,p.shaped);
+    add_to(delta.shaped_tokens,p.shaped_tokens);
+    add_to(delta.held,p.held);
+    add_to(delta.held_tokens,p.held_tokens);
+}
+
 // No log offsets to reset on rotation or migration. The first eligible
 // event starts a fresh window, irrespective of old logs and daily markers.
 struct Checkpoint {
-    uint64_t last=0;
+    uint64_t last=0, pending_at=0;
     string scope;
     HeartbeatDelta pending;
 
@@ -71,6 +81,7 @@ struct Checkpoint {
             return v.get<uint64_t>();
         };
         last=number("last_ts_ms");
+        if (j.contains("pending_at_ms")) pending_at=number("pending_at_ms");
         scope=j.at("scope").get<string>();
         if (!last || last>253402300799999ULL || scope.size()!=64)
             throw std::invalid_argument("Invalid heartbeat checkpoint");
@@ -83,7 +94,44 @@ struct Checkpoint {
         Json j={{"last_ts_ms",last},{"scope",scope},{"cli_calls",p.cli_calls},
                 {"proxy_calls",p.proxy_calls},{"saved_bytes",p.saved_bytes},{"shaped",p.shaped},
                 {"shaped_tokens",p.shaped_tokens},{"held",p.held},{"held_tokens",p.held_tokens}};
+        if (pending_at) j["pending_at_ms"]=pending_at;
         publish_private(dir,marker,j.dump()+"\n");
+    }
+};
+
+uint64_t millis() {
+    using namespace std::chrono;
+    return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+}
+
+string destination(const Config& cfg,std::string_view revision) {
+    return proxy::digest(Json::array({revision,cfg.host,cfg.key,cfg.label}).dump());
+}
+
+// Keep the extra consent separate from telemetry.json. Writing the latter
+// would change its generation and orphan activity queued before enrollment.
+constexpr auto background_file="heartbeat-background.json";
+struct Background {
+    string scope;
+    uint64_t idle=0, hook=0;
+
+    explicit Background(int dir) {
+        const auto text=read_private(dir,background_file,512);
+        if (text.empty()) return;
+        const auto j=Json::parse(text);
+        if (!j.is_object() || j.size()!=3 || !j.at("scope").is_string() ||
+            !j.at("idle").is_number_unsigned() || !j.at("hook").is_number_unsigned())
+            throw std::invalid_argument("Invalid background telemetry state");
+        scope=j.at("scope").get<string>();
+        idle=j.at("idle").get<uint64_t>();
+        hook=j.at("hook").get<uint64_t>();
+        if (scope.size()!=64 || idle>253402300799999ULL || hook>253402300799999ULL)
+            throw std::invalid_argument("Invalid background telemetry state");
+    }
+
+    void save(int dir) const {
+        Json j={{"scope",scope},{"idle",idle},{"hook",hook}};
+        publish_private(dir,background_file,j.dump()+"\n");
     }
 };
 
@@ -134,32 +182,114 @@ string last_heartbeat_utc() noexcept try {
     return text;
 } catch (...) { return {}; }
 
+void set_background(const Config& cfg,std::string_view revision,bool enabled) {
+    auto dir=state_directory(true);
+    auto lock=checkpoint_lock(dir.get(),true);
+    if (!enabled) {
+        if (unlinkat(dir.get(),background_file,0) && errno!=ENOENT)
+            throw std::runtime_error("Cannot remove background telemetry consent");
+        return;
+    }
+    Background state(dir.get());
+    const auto scope=destination(cfg,revision);
+    if (state.scope==scope) return;
+    state.scope=scope;
+    state.idle=state.hook=0;
+    state.save(dir.get());
+}
+
+bool background_enabled(const Config& cfg,std::string_view revision) noexcept try {
+    if (!cfg.ready() || cfg.mode!="heartbeat" || revision.empty() || revision=="absent") return false;
+    auto dir=state_directory(false);
+    auto lock=checkpoint_lock(dir.get(),false);
+    return Background(dir.get()).scope==destination(cfg,revision);
+} catch (...) { return false; }
+
+void observe_codex_hook(const Config& cfg,std::string_view revision) noexcept try {
+    auto dir=state_directory(false);
+    // Missing consent is expected. Avoid opening or creating the checkpoint
+    // for passive hooks on an installation without background reporting.
+    if (faccessat(dir.get(),background_file,F_OK,AT_SYMLINK_NOFOLLOW)) return;
+    auto lock=checkpoint_lock(dir.get(),true);
+    Background state(dir.get());
+    if (state.scope!=destination(cfg,revision)) return;
+    state.hook=millis();
+    state.save(dir.get());
+} catch (...) {} // Reporting must never interrupt an agent tool.
+
+std::optional<BackgroundClaim> claim_background(const Config& cfg,std::string_view revision) {
+    auto dir=state_directory(false);
+    auto lock=checkpoint_lock(dir.get(),true);
+    Background background(dir.get());
+    const auto scope=destination(cfg,revision);
+    if (background.scope!=scope) return {};
+    Checkpoint state(dir.get());
+    const auto now=millis(),interval=uint64_t(1000)*heartbeat_interval_seconds();
+    const auto& p=state.pending;
+    const bool flush=state.scope==scope && (p.cli_calls || p.proxy_calls || p.saved_bytes);
+    // An OS timer can start a fraction of a second early. Allow a two-second
+    // margin for empty check-ins only. Activity retains the strict throttle.
+    const auto grace=!flush && interval>=300000 ? 2000u : 0u;
+    if (state.last && now+grace<state.last+interval) return {};
+    if (!flush && background.idle && now+grace<background.idle+interval) return {};
+    BackgroundClaim claim;
+    auto& result=claim.summary;
+    result=heartbeat_summary(flush?p:HeartbeatDelta{});
+    result["heartbeat_reason"]=flush?"flush":"idle";
+    if (background.hook && background.hook<=now) result["last_codex_hook_at_ms"]=background.hook;
+    if (flush) {
+        claim.counters=p;
+        claim.claimed_at=now;
+        if (state.pending_at && state.pending_at<=now) {
+            claim.activity_at=state.pending_at;
+            result["last_activity_at_ms"]=state.pending_at;
+        }
+        state.pending={};
+        state.pending_at=0;
+        state.last=now;
+        state.save(dir.get());
+    } else {
+        // An idle check-in never consumes the activity window or another
+        // destination's pending counts. All timer invocations share this lock.
+        background.idle=now;
+        background.save(dir.get());
+    }
+    return claim;
+}
+
+// Only DNS and connection failures prove that no HTTP request was submitted.
+// Never overwrite concurrent usage or restore into a new consent generation.
+bool restore_unconnected(const BackgroundClaim& claim,const Config& cfg,std::string_view revision) {
+    if (!claim.claimed_at) return false;
+    auto dir=state_directory(false);
+    auto lock=checkpoint_lock(dir.get(),true);
+    Checkpoint state(dir.get());
+    if (state.last!=claim.claimed_at || state.scope!=destination(cfg,revision) ||
+        Background(dir.get()).scope!=state.scope) return false;
+    combine(state.pending,claim.counters);
+    state.pending_at=std::max(state.pending_at,claim.activity_at);
+    state.save(dir.get());
+    return true;
+}
+
 std::optional<Json> claim_heartbeat(HeartbeatDelta delta,const Config& cfg,
                                     std::string_view revision) noexcept try {
     if (!delta.cli_calls && !delta.proxy_calls && !delta.saved_bytes) return {};
     // Keep consent generations and destinations separate, but never reset
     // the per-install throttle when the user changes the collector or ID.
-    const auto scope=proxy::digest(Json::array({revision,cfg.host,cfg.key,cfg.label}).dump());
+    const auto scope=destination(cfg,revision);
+    uint64_t hook=0;
     {
         auto dir=state_directory(true);
         auto lock=checkpoint_lock(dir.get(),true);
         Checkpoint state(dir.get());
-        if (state.scope==scope) {
-            const auto& p=state.pending;
-            add_to(delta.cli_calls,p.cli_calls);
-            add_to(delta.proxy_calls,p.proxy_calls);
-            add_to(delta.saved_bytes,p.saved_bytes);
-            add_to(delta.shaped,p.shaped);
-            add_to(delta.shaped_tokens,p.shaped_tokens);
-            add_to(delta.held,p.held);
-            add_to(delta.held_tokens,p.held_tokens);
-        }
+        if (state.scope==scope) combine(delta,state.pending);
         state.scope=scope;
-        using namespace std::chrono;
-        const uint64_t now=duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+        const auto now=millis();
         const uint64_t due=state.last+1000ULL*heartbeat_interval_seconds();
         if (state.last && now<due) {
             state.pending=delta;
+            state.pending_at=now;
             state.save(dir.get());
             debug::emit(debug::Event::queued,uint32_t(std::min<uint64_t>(UINT32_MAX,(due-now+999)/1000)));
             return {};
@@ -167,9 +297,16 @@ std::optional<Json> claim_heartbeat(HeartbeatDelta delta,const Config& cfg,
         // Claim before network I/O. A lost response must never replay a batch.
         state.last=now;
         state.pending={};
+        state.pending_at=0;
         state.save(dir.get());
+        try {
+            Background background(dir.get());
+            if (background.scope==scope && background.hook<=now) hook=background.hook;
+        } catch (...) {} // A broken opt-in file must not block ordinary usage.
     }
-    return heartbeat_summary(delta);
+    auto result=heartbeat_summary(delta);
+    if (hook) result["last_codex_hook_at_ms"]=hook;
+    return result;
 } catch (...) {
     debug::emit(debug::Event::checkpoint);
     return {};

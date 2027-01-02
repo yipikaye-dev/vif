@@ -138,6 +138,7 @@ HeartbeatDelta codex_hook(const Config& cfg,View revision) {
     const auto name=tool_name(event.at("session_id").get_ref<const string&>(),
                               event.at("tool_use_id").get_ref<const string&>());
     const bool enabled=codex_hooks_enabled(cfg);
+    if (enabled) observe_codex_hook(cfg,revision);
     if (!enabled) {
         debug::emit(debug::Event::disabled);
         if (before) return {};

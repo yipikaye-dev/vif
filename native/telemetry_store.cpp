@@ -169,7 +169,9 @@ Json read_config() {
 void update_config(const Json& changes, void (*validate)(const Json&)) {
     check_fields(changes);
     Descriptor dir(open_store(fs::path(config_path()).parent_path().string(),true));
-    lock_store(dir.get(),true);
+    // An active timer holds a shared lock during its one-second HTTP request.
+    // Let an explicit opt-out finish even with a slow collector.
+    lock_store(dir.get(),true,5000);
     auto config=load(dir.get());
     config.update(changes);
     validate(config);

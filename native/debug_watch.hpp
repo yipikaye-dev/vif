@@ -15,7 +15,7 @@ namespace vif::debug {
 // fixed vocabulary, never from the tool payload, environment or collector.
 enum class Event : uint16_t {
     pre=1, post, empty, disabled, blocked, skipped, measured, queued,
-    checkpoint, changed, sending, delivered, updating, updated, test
+    checkpoint, changed, sending, delivered, updating, updated, test, idle, flush, retained
 };
 namespace detail {
 using local::Descriptor;
@@ -68,6 +68,9 @@ inline void show(uint64_t frame) {
         case Event::queued: message="heartbeat queued"; break;
         case Event::checkpoint: message="heartbeat skipped (checkpoint unavailable)"; break;
         case Event::changed: message="heartbeat skipped (telemetry disabled or settings changed)"; break;
+        case Event::retained: message="no connection, queued activity retained"; break;
+        case Event::idle: message="sending idle heartbeat"; break;
+        case Event::flush: message="flushing queued heartbeat"; break;
         case Event::sending: message="sending heartbeat"; break;
         case Event::updating: message="sending update heartbeat"; break;
         case Event::delivered: message="heartbeat"; break;

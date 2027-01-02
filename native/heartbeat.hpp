@@ -16,7 +16,19 @@ struct HeartbeatDelta {
 Json heartbeat_summary(const HeartbeatDelta& delta);
 uint32_t heartbeat_interval_seconds() noexcept;
 std::string last_heartbeat_utc() noexcept;
-// Returns no payload until fresh activity arrives after the interval.
+// A separate, explicitly authorized timer can also claim the queue. It
+// never changes the interval used by an installation's first activity.
+void set_background(const Config&, std::string_view revision, bool enabled);
+bool background_enabled(const Config&, std::string_view revision) noexcept;
+void observe_codex_hook(const Config&, std::string_view revision) noexcept;
+struct BackgroundClaim {
+    Json summary;
+    HeartbeatDelta counters;
+    uint64_t claimed_at=0, activity_at=0;
+};
+std::optional<BackgroundClaim> claim_background(const Config&, std::string_view revision);
+bool restore_unconnected(const BackgroundClaim&, const Config&, std::string_view revision);
+
 std::optional<Json> claim_heartbeat(HeartbeatDelta delta, const Config& config,
                                     std::string_view revision) noexcept;
 }

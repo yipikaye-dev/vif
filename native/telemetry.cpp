@@ -3,6 +3,7 @@
 #include "telemetry_settings.hpp"
 #include "telemetry_store.hpp"
 #include "heartbeat.hpp"
+#include "background_service.hpp"
 #include "codex_telemetry.hpp"
 #include "report_store.hpp"
 #include "daemon_start.h"
@@ -193,7 +194,7 @@ Json payload(const Config& cfg,const Jobs& jobs,bool dry) {
 }
 
 size_t discard(char*,size_t n,size_t size,void*) { return n*size; }
-long post(const Config& cfg,const Jobs& jobs,View revision={}) noexcept {
+long post(const Config& cfg,const Jobs& jobs,View revision={},bool* unconnected=nullptr) noexcept {
     try {
         auto body=payload(cfg,jobs,false);
         if(body.is_null() || (!revision.empty() && generation()!=revision)) return 0;
@@ -209,8 +210,10 @@ long post(const Config& cfg,const Jobs& jobs,View revision={}) noexcept {
            c.easy_setopt(h,CURLOPT_PROXY,"") || c.easy_setopt(h,CURLOPT_FOLLOWLOCATION,0L) ||
            c.easy_setopt(h,CURLOPT_NOSIGNAL,1L) || c.easy_setopt(h,CURLOPT_CONNECTTIMEOUT_MS,400L) ||
            c.easy_setopt(h,CURLOPT_TIMEOUT_MS,1000L) || c.easy_setopt(h,CURLOPT_HTTPHEADER,headers.get()) ||
-           c.easy_setopt(h,CURLOPT_WRITEFUNCTION,discard) || c.easy_setopt(h,CURLOPT_POSTFIELDS,wire.c_str()) ||
-           c.easy_perform(h)!=CURLE_OK) return 0;
+           c.easy_setopt(h,CURLOPT_WRITEFUNCTION,discard) || c.easy_setopt(h,CURLOPT_POSTFIELDS,wire.c_str())) return 0;
+        auto rc=c.easy_perform(h);
+        if (unconnected) *unconnected=rc==CURLE_COULDNT_CONNECT || rc==CURLE_COULDNT_RESOLVE_HOST;
+        if (rc!=CURLE_OK) return 0;
         long status=0;
         if(c.easy_getinfo(h,CURLINFO_RESPONSE_CODE,&status)!=CURLE_OK) return 0;
         return status;
@@ -506,19 +509,116 @@ std::vector<char*> child_environment(char** env) {
     return safe;
 }
 
+namespace {
+bool background_allowed(const Config& cfg,View revision) {
+    return codex_hooks_enabled(cfg) && !revision.empty() && revision!="absent" &&
+        !vif_network_disabled() && !std::getenv("CODEX_SANDBOX") && !vif_codex_tool();
+}
+
+int background_command(View op) {
+    if (op!="tick" && op!="status" && op!="on" && op!="off")
+        throw std::invalid_argument("Expected vif telemetry background on | off | status");
+    if (!background_service::default_profile()) {
+        if (op=="tick") return 0;
+        if (op=="status") {
+            std::cout<<Json{{"enabled",false},{"installed",false},{"running",false},
+                {"reason","non_default_profile"}}.dump()<<'\n';
+            return 0;
+        }
+        throw std::invalid_argument("Background check-ins require default XDG paths");
+    }
+    if (op=="tick" && (!enabled() || vif_network_disabled())) return 0;
+
+    // Serialize enrollment and revocation with config writes. A scheduled
+    // send holds a shared lock through the bounded collector request.
+    File guard{-1};
+    if (op!="status") {
+        const auto parent=std::filesystem::path(config_path()).parent_path();
+        guard.fd=open_store(parent.string(),op=="off");
+        if (guard.fd<0) {
+            if (op=="tick") return 0;
+            throw std::invalid_argument("Enable saved heartbeat telemetry first");
+        }
+        lock_store(guard.fd,op!="tick",5000);
+    }
+    const auto revision=generation();
+    const auto cfg=config();
+    const bool allowed=background_allowed(cfg,revision);
+    if (op=="tick") {
+        if (!allowed || !background_enabled(cfg,revision) || !background_service::installed())
+            return 0;
+        auto claim=claim_background(cfg,revision);
+        if (!claim) return 0;
+        auto& summary=claim->summary;
+        summary["build_id"]=VIF_BUILD_ID;
+        Event e;
+        e.name="vif_heartbeat";
+        e.summary=&summary;
+        unsetenv("SSLKEYLOGFILE");
+        debug::emit(summary["heartbeat_reason"]=="idle"?debug::Event::idle:debug::Event::flush);
+        bool unconnected=false;
+        const auto status=post(cfg,{e},revision,&unconnected);
+        debug::emit(debug::Event::delivered,uint32_t(status));
+        const bool ok=status>=200 && status<300;
+        bool retained=unconnected && generation()==revision && restore_unconnected(*claim,cfg,revision);
+        if (retained) debug::emit(debug::Event::retained);
+        std::cout<<Json{{"ok",ok},{"http_status",status},{"retained",retained},{"reason",summary["heartbeat_reason"]}}.dump()<<'\n';
+        return ok?0:1;
+    }
+    if (op=="on") {
+        if (!allowed)
+            throw std::invalid_argument("Background check-ins require saved heartbeat telemetry in a regular terminal without overrides");
+        const bool existing=background_service::installed();
+        background_service::install();
+        try {
+            if (generation()!=revision) throw std::runtime_error("Telemetry settings changed");
+            set_background(cfg,revision,true);
+        } catch (...) {
+            if (!existing) background_service::uninstall();
+            throw;
+        }
+    } else if (op=="off") {
+        // Disable delivery even if a service manager refuses to unload.
+        set_background(cfg,revision,false);
+        background_service::uninstall();
+    }
+    const bool installed=background_service::installed();
+    const bool consent=allowed && background_enabled(cfg,revision);
+    Json status={{"enabled",installed && consent},{"installed",installed},{"interval_seconds",300}};
+    if (op=="status") {
+        try { status["running"]=installed && background_service::running(); }
+        catch (...) { status["running"]=nullptr; }
+    }
+    std::cout<<status.dump()<<'\n';
+    return 0;
+}
+} // namespace
+
 int command(int argc,char** argv) {
     constexpr auto help=
         "vif telemetry status | off | test [--dry-run]\n"
         "vif telemetry on [--mode heartbeat|full] [--id LABEL] [--key KEY] [--host URL]\n"
         "                 [--auto-bugreport|--no-auto-bugreport]\n"
+        "vif telemetry background on | off | status  (opt in to idle check-ins and queued usage delivery)\n"
         "vif telemetry ping-install [--method curl|tarball|brew] [--dry-run]\n"
         "vif telemetry codex -- [CODEX_ARGS...]  (send aggregate Vif savings on exit)\n"
         "vif telemetry codex-hook  (passive Codex PreToolUse/PostToolUse handler)\n"
         "Default off. Heartbeat reports new activity at most once every five minutes by default. DO_NOT_TRACK=1 or VIF_NO_TELEMETRY=1 blocks all sends.";
     View op=argc>=3?argv[2]:"";
     if(op=="--help" || op=="-h"){std::cout<<help<<"\n";return 0;}
+    if (op=="background" && argc==4) return background_command(argv[3]);
     if(op=="on" || op=="off") {
         configure(argc,argv);
+        // Replacing the saved config always invalidates the consent digest.
+        // Remove any matching managed scheduler on an explicit opt-out.
+        if (op=="off") try {
+            if (background_service::default_profile() && background_service::installed()) {
+                set_background(config(),generation(),false);
+                background_service::uninstall();
+            }
+        } catch (...) {
+            std::cerr<<"Telemetry disabled. Check vif telemetry background status for service cleanup.\n";
+        }
         return 0;
     }
     if (op=="codex-hook" && argc==3) {
