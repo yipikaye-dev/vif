@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.11
+
+- With heartbeat telemetry enabled, run `vif telemetry background on` once to schedule five-minute checks on macOS or Linux. Vif can send queued usage or check in with zero usage while idle. Upgrading leaves this option off by default.
+- Use `vif telemetry background status` to check the schedule and `vif telemetry background off` to remove it.
+
 ## 0.6.10
 
 - Run `vif debug --watch` to see live Codex hook activity, pending usage and collector responses to usage and update heartbeats. The local watcher preserves telemetry settings and stores no history.
