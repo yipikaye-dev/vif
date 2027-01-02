@@ -278,18 +278,22 @@ std::optional<Json> claim_heartbeat(HeartbeatDelta delta,const Config& cfg,
     // Keep consent generations and destinations separate, but never reset
     // the per-install throttle when the user changes the collector or ID.
     const auto scope=destination(cfg,revision);
-    uint64_t hook=0;
+    uint64_t hook=0,activity=0;
     {
         auto dir=state_directory(true);
         auto lock=checkpoint_lock(dir.get(),true);
         Checkpoint state(dir.get());
-        if (state.scope==scope) combine(delta,state.pending);
-        state.scope=scope;
         const auto now=millis();
+        activity=delta.measured_at_ms ? std::min(delta.measured_at_ms,now) : now;
+        if (state.scope==scope) {
+            combine(delta,state.pending);
+            if (state.pending_at<=now) activity=std::max(activity,state.pending_at);
+        }
+        state.scope=scope;
         const uint64_t due=state.last+1000ULL*heartbeat_interval_seconds();
         if (state.last && now<due) {
             state.pending=delta;
-            state.pending_at=now;
+            state.pending_at=activity;
             state.save(dir.get());
             debug::emit(debug::Event::queued,uint32_t(std::min<uint64_t>(UINT32_MAX,(due-now+999)/1000)));
             return {};
@@ -301,11 +305,14 @@ std::optional<Json> claim_heartbeat(HeartbeatDelta delta,const Config& cfg,
         state.save(dir.get());
         try {
             Background background(dir.get());
-            if (background.scope==scope && background.hook<=now) hook=background.hook;
-        } catch (...) {} // A broken opt-in file must not block ordinary usage.
+            if (background.scope==scope) {
+                if (background.hook<=now) hook=background.hook;
+            } else activity=0;
+        } catch (...) { activity=0; } // Ordinary reporting needs no background state.
     }
     auto result=heartbeat_summary(delta);
     if (hook) result["last_codex_hook_at_ms"]=hook;
+    if (activity) result["last_activity_at_ms"]=activity;
     return result;
 } catch (...) {
     debug::emit(debug::Event::checkpoint);

@@ -314,3 +314,58 @@ test('a different configuration directory cannot remove the default timer',async
   assert.equal(JSON.parse(await c.background('status',env)).enabled,false)
   assert.equal(JSON.parse(await c.background('status')).enabled,true)
 })
+
+test('delayed PostToolUse reports the measurement time on direct and scheduled sends',async t=>{
+  const c=await fixture(t)
+  await c.on()
+  await c.background('on')
+  const offline=async()=>{
+    await c.hook('PreToolUse')
+    const start=Date.now()
+    await c.run(['search','ticket','PRIVATE.txt'],{...metadata,CODEX_SANDBOX_NETWORK_DISABLED:'1'})
+    const end=Date.now()
+    await new Promise(resolve=>setTimeout(resolve,200))
+    return {start,end}
+  }
+  for (const queued of [false,true]) {
+    const {start,end}=await offline()
+    const startPost=Date.now()
+    await c.hook('PostToolUse')
+    if (queued) {
+      c.age()
+      await c.tick()
+    }
+    const reported=c.events.at(-1)
+    assert.equal(reported.heartbeat_reason,queued?'flush':undefined)
+    assert.ok(reported.last_activity_at_ms>=start-10 && reported.last_activity_at_ms<=end+10)
+    assert.ok(reported.last_codex_hook_at_ms>=startPost)
+    assert.equal(reported.cli_calls_delta,1)
+  }
+  await offline()
+  await c.search()
+  const newer=read(c.checkpoint).pending_at_ms
+  await c.hook('PostToolUse')
+  c.age()
+  await c.tick()
+  assert.equal(c.events.at(-1).cli_calls_delta,2)
+  assert.equal(c.events.at(-1).last_activity_at_ms,newer)
+})
+
+test('a delayed Codex session exit preserves the last measured command time',async t=>{
+  const c=await fixture(t)
+  await c.on()
+  await c.background('on')
+  writeFileSync(join(c.env.HOME,'codex'),`#!/bin/sh
+set -eu
+"$VIF_BIN" search ticket PRIVATE.txt
+: > command-finished
+/bin/sleep 0.3
+`,{mode:0o700})
+  const start=Date.now()
+  await c.run(['telemetry','codex','--','exec','task'],{VIF_BIN:binary})
+  const finished=statSync(join(c.env.HOME,'command-finished')).mtimeMs
+  assert.equal(c.events.length,1)
+  const event=c.events[0]
+  assert.ok(event.last_activity_at_ms>=start-10 && event.last_activity_at_ms<=finished+10)
+  assert.equal(event.last_codex_hook_at_ms,undefined)
+})

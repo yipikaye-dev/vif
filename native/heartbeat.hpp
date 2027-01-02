@@ -6,10 +6,11 @@
 namespace vif::telemetry {
 struct Config;
 
-// Only additive measurements cross the worker/checkpoint boundary.
+// Additive measurements and the last observed command time only.
 struct HeartbeatDelta {
     uint64_t cli_calls=0, proxy_calls=0, saved_bytes=0;
     uint64_t shaped=0, shaped_tokens=0, held=0, held_tokens=0;
+    uint64_t measured_at_ms=0; // Last offline command, potentially much earlier than host reporting.
     void add(bool proxy, uint64_t input, uint64_t output, uint64_t schema_savings,
              std::optional<uint64_t> output_tokens, bool holdout);
 };

@@ -32,18 +32,27 @@ string scope(int dir,const Config& cfg,View revision,View name) {
 // The sandbox is not a trusted source of telemetry. Never interpret its
 // data as a path, an event or a destination, even when the scope matches.
 HeartbeatDelta read_counts(int dir,const string& id,const char* name=file) {
-    if (View(name)!=file) {
-        struct stat st{};
-        auto now=std::time(nullptr);
-        if (fstatat(dir,name,&st,AT_SYMLINK_NOFOLLOW) || now<st.st_mtime || now-st.st_mtime>3600)
-            throw std::invalid_argument("Expired Codex counters");
-    }
+    // Each successful tool contribution replaces the counter under this
+    // directory lock. Preserve its time through a delayed post-hook or exit.
+    struct stat st{};
+    const auto now=std::time(nullptr);
+    if (fstatat(dir,name,&st,AT_SYMLINK_NOFOLLOW) || !S_ISREG(st.st_mode) ||
+        st.st_mtime<=0 || now<st.st_mtime || (View(name)!=file && now-st.st_mtime>3600))
+        throw std::invalid_argument("Expired Codex counters");
     const auto data=Json::parse(read_private(dir,name,192));
     if (!data.is_array() || data.size()!=3 || data[0]!=id ||
         !data[1].is_number_unsigned() || !data[2].is_number_unsigned() ||
         data[1].get<uint64_t>()>max_calls || data[2].get<uint64_t>()>max_bytes)
         throw std::invalid_argument("Invalid Codex counters");
-    return {data[1].get<uint64_t>(),0,data[2].get<uint64_t>()};
+    HeartbeatDelta delta{data[1].get<uint64_t>(),0,data[2].get<uint64_t>()};
+#ifdef __APPLE__
+    const auto modified=st.st_mtimespec;
+#else
+    const auto modified=st.st_mtim;
+#endif
+    if (delta.cli_calls)
+        delta.measured_at_ms=uint64_t(modified.tv_sec)*1000+modified.tv_nsec/1000000;
+    return delta;
 }
 
 void save(int dir,const string& id,const HeartbeatDelta& delta,const char* name=file) {
