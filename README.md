@@ -105,6 +105,8 @@ The example keeps tool results in memory. Without `--no-blobs`, the proxy saves 
 
 Set `VIF_LOG` to a private log file and inspect it with `vif stats --watch`. From a source checkout, `node eval/live_ab.mjs --ui` starts a [local dashboard](eval/README.md) in view-only mode. Optional model replays spend tokens.
 
+Run [`vif debug --watch`](docs/queries.md#watch-codex-hooks-and-heartbeats) in a second terminal while using Codex. It shows when the passive hooks run and whether the collector accepts a heartbeat. Press Ctrl-C to stop.
+
 Check [telemetry settings](docs/queries.md#diagnostics-and-telemetry) with `vif telemetry status` or stop remote reporting with `vif telemetry off`.
 
 ![Local dashboard comparing tool timings, output sizes and full coding sessions](docs/dashboard.png)

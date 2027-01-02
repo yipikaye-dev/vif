@@ -13,6 +13,7 @@
 #include "native/wrap.hpp"
 #include "native/blob.hpp"
 #include "native/doctor.hpp"
+#include "native/debug_watch.hpp"
 #include "native/update.hpp"
 #include "native/auto_update.hpp"
 #include "native/discover.hpp"
@@ -365,6 +366,7 @@ void usage() {
                  "vif discover [--days N] [--project DIR] [--json]\n"
                  "vif shield test [FILE]\n"
                  "vif doctor [--json]\n"
+                 "vif debug --watch\n"
                  "vif update [--check] [--version X.Y.Z] [--manifest-url URL] [--dry-run] [--json]\n"
                  "vif update --auto on [--manifest-url URL] | --auto off | --status [--json]\n"
                  "vif stats [PATH] [--watch] [--days N] [--daily] [--history N|--recent N] [--by-cmd] [--graph] [--recalls] [--secrets] [--json] [--color|--no-color]\n"
@@ -444,6 +446,7 @@ int execute_cli(int argc, char** argv, const char*& error) {
         if (command == "discover") return vif::discover_cli(argc,argv);
         if (command == "shield") return vif::shield_cli(argc,argv);
         if (command == "update") return vif::update::command(argc,argv);
+        if (command == "debug") return vif::debug::command(argc,argv);
         if (command == "doctor") return vif::doctor_cli(argc,argv);
         if (command == "wrap") return vif::wrap_cli(argc,argv);
         if (command == "blob") return vif::blob_cli(argc,argv);
@@ -463,7 +466,7 @@ int execute_cli(int argc, char** argv, const char*& error) {
             return cli_query(command, argc, argv);
         }
         if (command != "mcp")
-            throw std::invalid_argument("Expected update, telemetry, bugreport, service, demo, init, read, search, locate, pack, check, agg, web, mcp, code_query, web_query, proxy, wrap, blob, route, run, filter, bypass, doctor, discover, shield, stats or schema");
+            throw std::invalid_argument("Expected update, telemetry, bugreport, service, demo, init, read, search, locate, pack, check, agg, web, mcp, code_query, web_query, proxy, wrap, blob, route, run, filter, bypass, debug, doctor, discover, shield, stats or schema");
         fs::path root = fs::current_path();
         int pos = 2;
         vif::Checks checks;

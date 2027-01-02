@@ -9,6 +9,7 @@ import {createServer, request} from 'node:http'
 import {tmpdir} from 'node:os'
 import {dirname, join} from 'node:path'
 import test from 'node:test'
+import {withWatch} from './debug-watch.mjs'
 import {setTimeout as wait} from 'node:timers/promises'
 import {promisify} from 'node:util'
 import {gzipSync} from 'node:zlib'
@@ -830,3 +831,16 @@ test('update adds no network or C++ dependency to the macOS launcher',
     const lines=execFileSync('/usr/bin/otool',['-L',binary],{encoding:'utf8'}).trim().split('\n')
     assert.deepEqual(lines.slice(1).map(line=>line.trim().split(' ')[0]),['/usr/lib/libSystem.B.dylib'])
   })
+
+test('debug watch shows a failed update heartbeat separately from installation success',async t=>{
+  const f=await reporting(t)
+  f.release.bytes=gzipSync(stage(f.home).tar())
+  const output=await withWatch(f.env,async ({until})=>{
+    assert.equal((await f.update()).updated,true)
+    await f.verify('manual')
+    await until(/update heartbeat failed HTTP 503/i)
+  })
+  assert.doesNotMatch(output,/heartbeat accepted/i)
+  assert.equal(f.events.length,1)
+  assert.equal(existsSync(f.checkpoint),false)
+})

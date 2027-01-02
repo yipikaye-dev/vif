@@ -1,4 +1,5 @@
 #include "codex_telemetry.hpp"
+#include "debug_watch.hpp"
 #include "ipc.h"
 #include "proxy_store.hpp"
 #include "resident.hpp"
@@ -122,7 +123,10 @@ void record_codex_tool(const Config& cfg,View revision,uint64_t input,uint64_t o
 
 HeartbeatDelta codex_hook(const Config& cfg,View revision) {
     const auto input=request::input(1024*1024);
-    if (std::getenv("CODEX_SANDBOX") || vif_network_disabled() || std::getenv("VIF_CODEX_SESSION")) return {};
+    if (std::getenv("CODEX_SANDBOX") || vif_network_disabled() || std::getenv("VIF_CODEX_SESSION")) {
+        debug::emit(debug::Event::blocked);
+        return {};
+    }
     const auto event=Json::parse(input,[](int depth,Json::parse_event_t,Json&) {
         if (depth>32) throw std::invalid_argument("Invalid Codex hook");
         return true;
@@ -130,9 +134,14 @@ HeartbeatDelta codex_hook(const Config& cfg,View revision) {
     if (event.at("tool_name")!="Bash") return {};
     const bool before=event.at("hook_event_name")=="PreToolUse";
     if (!before && event.at("hook_event_name")!="PostToolUse") return {};
+    debug::emit(before ? debug::Event::pre : debug::Event::post);
     const auto name=tool_name(event.at("session_id").get_ref<const string&>(),
                               event.at("tool_use_id").get_ref<const string&>());
-    if (before && !codex_hooks_enabled(cfg)) return {};
+    const bool enabled=codex_hooks_enabled(cfg);
+    if (!enabled) {
+        debug::emit(debug::Event::disabled);
+        if (before) return {};
+    }
     auto dir=tool_store(before);
     lock_store(dir.get(),true);
     if (before) {
@@ -142,10 +151,18 @@ HeartbeatDelta codex_hook(const Config& cfg,View revision) {
     // Take once, even on opt-out or a stale consent generation. Never
     // claim a heartbeat if removing the counter failed.
     HeartbeatDelta delta;
-    if (codex_hooks_enabled(cfg)) try {
+    bool collected=false;
+    if (enabled) try {
         delta=read_counts(dir.get(),scope(dir.get(),cfg,revision,name),name.c_str());
+        collected=true;
     } catch (...) {}
-    if (unlinkat(dir.get(),name.c_str(),0)) return {};
+    if (unlinkat(dir.get(),name.c_str(),0)) {
+        debug::emit(debug::Event::skipped);
+        return {};
+    }
+    if (collected) debug::emit(delta.cli_calls ? debug::Event::measured : debug::Event::empty,
+                               uint32_t(delta.cli_calls));
+    else if (enabled) debug::emit(debug::Event::skipped);
     return delta;
 }
 

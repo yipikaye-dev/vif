@@ -1,4 +1,5 @@
 #include "heartbeat.hpp"
+#include "debug_watch.hpp"
 #include "doctor.hpp"
 #include "proxy_store.hpp"
 #include "resident.hpp"
@@ -156,9 +157,11 @@ std::optional<Json> claim_heartbeat(HeartbeatDelta delta,const Config& cfg,
         state.scope=scope;
         using namespace std::chrono;
         const uint64_t now=duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
-        if (state.last && now < state.last+1000ULL*heartbeat_interval_seconds()) {
+        const uint64_t due=state.last+1000ULL*heartbeat_interval_seconds();
+        if (state.last && now<due) {
             state.pending=delta;
             state.save(dir.get());
+            debug::emit(debug::Event::queued,uint32_t(std::min<uint64_t>(UINT32_MAX,(due-now+999)/1000)));
             return {};
         }
         // Claim before network I/O. A lost response must never replay a batch.
@@ -167,7 +170,10 @@ std::optional<Json> claim_heartbeat(HeartbeatDelta delta,const Config& cfg,
         state.save(dir.get());
     }
     return heartbeat_summary(delta);
-} catch (...) { return {}; }
+} catch (...) {
+    debug::emit(debug::Event::checkpoint);
+    return {};
+}
 
 Json heartbeat_summary(const HeartbeatDelta& delta) {
     auto installed=[](bool codex) {

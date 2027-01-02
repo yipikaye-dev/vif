@@ -643,6 +643,23 @@ Workers share a locked checkpoint at `$XDG_STATE_HOME/vif/heartbeat-state.json` 
 
 Delivery is best effort. A full queue, inaccessible daemon or offline collector can drop events. Only aggregate counters and checkpoint metadata persist between heartbeat attempts. Standalone MCP calls, SDK and shell socket sessions are outside this coverage. Use the local usage log for a separate record. [Privacy details](../SECURITY.md#diagnostics-and-optional-reporting)
 
+### Watch Codex hooks and heartbeats
+
+Open a terminal on the same machine and run `vif debug --watch`. Leave it open while Codex runs a Vif command, such as `vif search TODO README.md`. The clock shows local time. Press Ctrl-C to stop. The watcher uses the current user's state directory. It needs no usage log, sends no test request and leaves reporting settings unchanged.
+
+| What you see | What it means |
+| --- | --- |
+| `configured` or `missing` | Vif checks each global telemetry handler for the current executable. A routing hook alone is insufficient. Configuration does not establish trust or execution. |
+| `Codex PreToolUse fired` or `Codex PostToolUse fired` | The corresponding passive handler ran. A Bash tool can finish without calling Vif. |
+| `heartbeat queued` | Activity is pending. The next eligible call after the interval can send it. |
+| `heartbeat accepted HTTP 200` | The collector returned a successful HTTP status. Downstream dashboards may take longer to update. |
+| `heartbeat failed` | The collector rejected the request or Vif could not complete it. Check the HTTP status or network access. |
+| `update heartbeat` | An upgrade triggered a separate attempt with zero usage. |
+
+If no hook events appear, check `vif --version --build-id` in both terminals. Upgrade older copies to 0.6.10 or later. Run `vif init --codex --global --with-hook --dry-run` to preview setup. Check hook trust separately in Codex. Network-enabled Vif calls can report directly even without these handlers. Check `vif telemetry status` for the current settings. Its last attempt time alone cannot confirm acceptance.
+
+The stream covers new events from compatible Vif processes sharing the same state directory. Only one watcher can listen there at a time. Busy or sandboxed processes can miss events. The watcher keeps no history. See [privacy details](../SECURITY.md#diagnostics-and-optional-reporting).
+
 ### Codex Desktop
 
 Use Vif as usual in Codex Desktop. When reporting is enabled and the tool shell exposes a session and tool-call ID, Vif runs the measured command in its own engine. With network access, it updates the existing heartbeat window before returning. A due request uses the regular one-second HTTP timeout. Full mode keeps its usual per-call diagnostics. No special launch command, proxy or provider change is needed.

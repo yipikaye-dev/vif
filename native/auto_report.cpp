@@ -97,7 +97,7 @@ void failed(Failure f) noexcept try {
 void command_error(int argc,char** argv,int code,const char* error) noexcept {
     if (!code || argc<2 || !enabled()) return;
     View cmd=argv[1];
-    if (cmd=="telemetry" || cmd=="bugreport" || cmd=="--auto-report" || cmd=="--metric") return;
+    if (cmd=="telemetry" || cmd=="debug" || cmd=="bugreport" || cmd=="--auto-report" || cmd=="--metric") return;
     if (!error && no_match(argc,argv,code,cmd)) return;
     auto part=cmd=="proxy"?Component::proxy:
         request::active || cmd=="--daemon" || cmd=="daemon"?Component::daemon:Component::cli;

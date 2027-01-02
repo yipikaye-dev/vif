@@ -1,4 +1,5 @@
 #include "telemetry.hpp"
+#include "debug_watch.hpp"
 #include "telemetry_settings.hpp"
 #include "telemetry_store.hpp"
 #include "heartbeat.hpp"
@@ -220,7 +221,10 @@ long post(const Config& cfg,const Jobs& jobs,View revision={}) noexcept {
 // events. A Codex host can also submit one pre-aggregated session on exit.
 std::optional<long> activity(Jobs jobs,View revision,HeartbeatDelta delta={}) {
     auto cfg=config();
-    if (!cfg.ready() || revision.empty() || generation()!=revision) return {};
+    if (!cfg.ready() || revision.empty() || generation()!=revision) {
+        debug::emit(debug::Event::changed);
+        return {};
+    }
     for (const auto& job:jobs) {
         if (!job.command && !job.host) continue;
         delta.add(job.host!=nullptr, job.ok?job.raw:0, job.out, job.ok?job.tools:0,
@@ -235,7 +239,13 @@ std::optional<long> activity(Jobs jobs,View revision,HeartbeatDelta delta={}) {
         e.summary=&*summary;
         jobs.push_back(e);
     }
-    if (!jobs.empty() && generation()==revision) return post(cfg,jobs);
+    if (!jobs.empty() && generation()==revision) {
+        if (summary) debug::emit(debug::Event::sending);
+        const auto status=post(cfg,jobs);
+        if (summary) debug::emit(debug::Event::delivered,uint32_t(status));
+        return status;
+    }
+    if (summary) debug::emit(debug::Event::changed);
     return {};
 }
 
@@ -350,7 +360,9 @@ void updated(View revision,View version,View build,bool automatic) noexcept try 
     Event e;
     e.name="vif_heartbeat";
     e.summary=&summary;
-    post(cfg,{e},revision);
+    debug::emit(debug::Event::updating);
+    const auto status=post(cfg,{e},revision);
+    debug::emit(debug::Event::updated,uint32_t(status));
 } catch (...) {}
 
 void enqueue_report(reports::Failure failure) {
@@ -519,7 +531,9 @@ int command(int argc,char** argv) {
                 unsetenv("SSLKEYLOGFILE");
                 activity({},revision,delta);
             }
-        } catch (...) {}
+        } catch (...) {
+            debug::emit(debug::Event::skipped);
+        }
         return 0;
     }
     if (op=="codex") {
@@ -587,6 +601,7 @@ int command(int argc,char** argv) {
     }
     unsetenv("SSLKEYLOGFILE");
     long status=post(cfg,{Event{}});
+    debug::emit(debug::Event::test,uint32_t(status));
     bool ok=status>=200 && status<300;
     std::cout<<Json{{"ok",ok},{"http_status",status}}.dump()<<'\n';
     return ok?0:1;

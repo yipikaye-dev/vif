@@ -218,7 +218,7 @@ public:
                 if (auto value=request::env(key)) settings.emplace_back(key,value);
             };
             if (!revision.empty()) {
-                for (auto key:{"HOME","XDG_CONFIG_HOME","DO_NOT_TRACK"}) capture(key);
+                for (auto key:{"HOME","XDG_CONFIG_HOME","XDG_STATE_HOME","DO_NOT_TRACK"}) capture(key);
                 for (auto key:metric_keys) capture(key);
             }
             request::Context scope{};

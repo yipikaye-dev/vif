@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.10
+
+- Run `vif debug --watch` to see live Codex hook activity, pending usage and collector responses to usage and update heartbeats. The local watcher preserves telemetry settings and stores no history.
+
 ## 0.6.9
 
 - With telemetry enabled, Vif now attempts an immediate heartbeat after a successful manual or automatic update. It reports the installed version and build ID with zero usage, leaving pending activity and the five-minute timer unchanged.

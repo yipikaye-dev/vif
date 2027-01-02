@@ -7,6 +7,7 @@ import {rm} from 'node:fs/promises'
 import {createServer} from 'node:http'
 import {join} from 'node:path'
 import test from 'node:test'
+import {withWatch} from './debug-watch.mjs'
 import {setTimeout as delay} from 'node:timers/promises'
 import {cliTimeout} from './mcp.mjs'
 import {binary,mockProxy} from '../eval/proxy_fixture.mjs'
@@ -796,4 +797,125 @@ test('changing collectors discards unsent counters without resetting the install
   const [event]=await other.wait('vif_heartbeat')
   assert.equal(validate(event,'vif_heartbeat').cli_calls_delta,3)
   assert.equal(c.events().length,1)
+})
+
+test('debug watch separates hook execution, collector acceptance and pending activity',async t=>{
+  const c=await desktopFixture(t)
+  const config=readFileSync(c.config)
+  const output=await withWatch(c.env,async ({until,output})=>{
+    assert.match(output(),/Telemetry enabled/i)
+    assert.equal(existsSync(c.marker),false)
+    await c.hook('PreToolUse')
+    await until(/Codex PreToolUse/)
+    await c.hook('PostToolUse')
+    await until(/Codex PostToolUse/)
+    await until(/No offline Vif calls to forward/)
+    assert.doesNotMatch(output(),/heartbeat accepted/i)
+    assert.equal(c.events().length,0)
+
+    await c.hook('PreToolUse')
+    await c.run(find,restricted)
+    await c.hook('PostToolUse')
+    await until(/Codex offline calls collected 1/)
+    await until(/heartbeat accepted HTTP 200/i)
+    assert.equal(validate(c.events()[0],'vif_heartbeat').cli_calls_delta,1)
+
+    await c.run(find,desktop)
+    await until(/heartbeat queued .*\d+s/i)
+    assert.equal(read(c.marker).cli_calls,1)
+    assert.equal(c.events().length,1)
+  })
+  assert.equal(output.match(/heartbeat accepted HTTP/gi)?.length,1)
+  assert.equal(output.match(/Codex PreToolUse/g)?.length,2)
+  assert.equal(output.match(/Codex PostToolUse/g)?.length,2)
+  assert.deepEqual(readFileSync(c.config),config)
+})
+
+test('debug watch reports the actual response and never calls a failed heartbeat accepted',async t=>{
+  const c=await fixture(t,{stall:true,xdg:false})
+  await c.on()
+  delete c.env.VIF_POSTHOG_HOST
+  const output=await withWatch(c.env,async ({until,output})=>{
+    const running=c.run(find,desktop)
+    await c.wait('vif_heartbeat')
+    assert.doesNotMatch(output(),/heartbeat accepted/i)
+    c.captured[0].res.writeHead(503).end('upstream_CANARY')
+    await running
+    await until(/heartbeat failed HTTP 503/i)
+    age(c,read(c.marker))
+    await c.run(find,desktop)
+    await until(/heartbeat failed \(no HTTP response\)/i)
+    assert.equal(c.events().length,2)
+  })
+  assert.doesNotMatch(output,/heartbeat accepted/i)
+})
+
+test('debug watch respects opt-out and refuses a competing watcher or an unsafe event path',async t=>{
+  const c=await desktopFixture(t)
+  const env={...c.env,DO_NOT_TRACK:'1'}
+  const output=await withWatch(env,async ({until})=>{
+    await until(/Telemetry disabled/i)
+    await c.run(['debug','--watch'],env,1)
+    await c.run(find,{...desktop,DO_NOT_TRACK:'1'})
+  })
+  assert.doesNotMatch(output,/heartbeat (accepted|queued)/i)
+  assert.equal(existsSync(c.marker),false)
+  const debug=join(c.env.XDG_STATE_HOME,'vif/debug')
+  mkdirSync(debug,{recursive:true,mode:0o700})
+  const target=join(c.home,'private-preserve')
+  writeFileSync(target,'unchanged')
+  symlinkSync(target,join(debug,'events'))
+  await c.run(['debug','--watch'],env,1)
+  await c.run(find,desktop)
+  await c.wait('vif_heartbeat')
+  assert.equal(readFileSync(target,'utf8'),'unchanged')
+  assert.equal(c.events().length,1)
+})
+
+test('debug watch filters foreign input and labels an explicit test separately from a heartbeat',async t=>{
+  const c=await desktopFixture(t)
+  const output=await withWatch(c.env,async ({until,channel})=>{
+    writeFileSync(channel,'\x1bCANARY!') // Invalid eight-byte frame, including a terminal escape.
+    const result=await c.json(['telemetry','test'])
+    assert.deepEqual(result,{ok:true,http_status:200})
+    await until(/telemetry test accepted HTTP 200/i)
+  })
+  assert.doesNotMatch(output,/heartbeat accepted/i)
+  assert.deepEqual(c.events().map(e=>e.event),['vif_telemetry_test'])
+  assert.equal(existsSync(c.marker),false)
+})
+
+test('debug watch distinguishes the global routing hook from passive Codex handlers',async t=>{
+  const c=await fixture(t)
+  delete c.env.VIF_POSTHOG_HOST
+  const setup=['init','--codex','--global','--with-hook']
+  await c.run(setup)
+  await c.on()
+  const inspect=async pattern=>withWatch(c.env,async ({until,output})=>{
+    await until(pattern)
+    assert.doesNotMatch(output(),/ToolUse fired/)
+  })
+  await inspect(/PreToolUse missing.*PostToolUse missing/)
+  await c.run(setup)
+  await inspect(/PreToolUse configured.*PostToolUse configured/)
+  const path=join(c.home,'.codex/hooks.json')
+  const config=read(path)
+  delete config.hooks.PostToolUse
+  writeFileSync(path,JSON.stringify(config))
+  await inspect(/PreToolUse configured.*PostToolUse missing/)
+  assert.deepEqual(read(path),config)
+  assert.equal(c.events().length,0)
+  assert.equal(existsSync(c.marker),false)
+})
+
+test('debug watch receives a detached CLI sender without enabling a local usage log',async t=>{
+  const c=await fixture(t,{xdg:false})
+  await c.on()
+  delete c.env.VIF_POSTHOG_HOST
+  await withWatch(c.env,async ({until})=>{
+    await c.run(find,{VIF_NO_DAEMON:'1'})
+    await until(/heartbeat accepted HTTP 200/i)
+    assert.equal(validate(c.events()[0],'vif_heartbeat').cli_calls_delta,1)
+    assert.equal(existsSync(join(c.home,'.local/state/vif/usage.jsonl')),false)
+  })
 })

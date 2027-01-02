@@ -298,13 +298,11 @@ Json settings(const string& data) {
     return doc;
 }
 
-bool hook(const string& data, const string& agent, const string& client) {
-    if (data.empty()) return false;
-    auto doc=settings(data);
+bool has_hook(const Json& doc,const char* event,const string& expected,const string& relative) {
     if (!doc.contains("hooks")) return false;
     if (!doc["hooks"].is_object()) throw std::runtime_error("Invalid config");
-    if (!doc["hooks"].contains("PreToolUse")) return false;
-    const auto& groups=doc["hooks"]["PreToolUse"];
+    if (!doc["hooks"].contains(event)) return false;
+    const auto& groups=doc["hooks"][event];
     if (!groups.is_array()) throw std::runtime_error("Invalid config");
     bool found=false;
     for (const auto& g : groups) {
@@ -315,10 +313,15 @@ bool hook(const string& data, const string& agent, const string& client) {
             if (h.at("type")!="command") continue;
             auto command=h.value("command","");
             if (command.empty()) throw std::runtime_error("Invalid config");
-            if (command==route_hook_command(client,agent) || command==route_hook_command("vif",agent)) found=true;
+            if (command==expected || command==relative) found=true;
         }
     }
     return found;
+}
+
+bool hook(const string& data, const string& agent, const string& client) {
+    return !data.empty() && has_hook(settings(data),"PreToolUse",route_hook_command(client,agent),
+                                      route_hook_command("vif",agent));
 }
 
 void integration(Report& r, const fs::path& home, bool codex) {
@@ -614,6 +617,20 @@ Report inspect(bool include_history) {
     return r;
 }
 } // namespace
+
+std::string codex_telemetry_hooks() try {
+    char image[4096];
+    const fs::path home=env("HOME");
+    if (!vif_image(image) || !home.is_absolute()) return "unknown";
+    const auto data=user_config(home,".codex","hooks.json");
+    const auto doc=data.empty()?Json::object():settings(data);
+    const auto client=(fs::path(image).parent_path()/"vif").string();
+    auto status=[&](const char* event) {
+        return has_hook(doc,event,telemetry_hook_command(client),telemetry_hook_command("vif"))
+            ? "configured":"missing";
+    };
+    return string("PreToolUse ")+status("PreToolUse")+", PostToolUse "+status("PostToolUse");
+} catch (...) { return "unknown"; }
 
 bool route_hook_installed(bool codex) {
     char image[4096];
