@@ -42,11 +42,13 @@ inline string launcher() {
     string result;
     for (unsigned char c : path.native()) {
         if (c < 32 || c == 127) throw runtime_error("Unsafe Vif path");
+        // systemd rejects these in the executable itself even if escaped.
+        if (!mac && (c == '\\' || c == '"' || c == '\''))
+            throw runtime_error("systemd does not support a Vif executable path with quotes or backslashes");
         if (mac && c == '&') result += "&amp;";
         else if (mac && c == '<') result += "&lt;";
         else if (mac && c == '>') result += "&gt;";
         else {
-            if (!mac && (c == '\\' || c == '"')) result += '\\';
             if (!mac && c == '%') result += '%';
             result += c;
         }
@@ -167,13 +169,17 @@ inline bool running() {
     return installed() && detail::active();
 }
 
-inline void install() {
-    using namespace detail;
+inline bool default_profile() {
     // Launch agents and user timers run in a login session, which may not
     // have the invoking shell's XDG overrides. Never select a different profile.
     auto config = std::getenv("XDG_CONFIG_HOME"), state = std::getenv("XDG_STATE_HOME");
-    if ((config && *config && config != home()+"/.config") ||
-        (state && *state && state != home()+"/.local/state"))
+    return (!config || !*config || config == detail::home()+"/.config") &&
+           (!state || !*state || state == detail::home()+"/.local/state");
+}
+
+inline void install() {
+    using namespace detail;
+    if (!default_profile())
         throw runtime_error("Background telemetry requires the default XDG configuration and state paths");
     auto base = directory();
     auto files = definitions();
@@ -185,18 +191,26 @@ inline void install() {
                                        manager({"systemctl","--user","cat",service},true)))))
         throw runtime_error("Another job already uses the heartbeat service name");
     size_t added = 0;
+    bool bootstrapped = false;
     try {
         if (!exists) for (const auto& file : files) {
             publish(dir.get(),file);
             ++added;
         }
         if (mac) {
-            if (!loaded) manager({"launchctl","bootstrap",domain(),base+"/"+files.front().name});
+            if (!loaded) {
+                manager({"launchctl","bootstrap",domain(),base+"/"+files.front().name});
+                bootstrapped = true;
+            }
         } else {
             manager({"systemctl","--user","daemon-reload"});
             manager({"systemctl","--user","enable","--now",timer});
         }
+        if (!active()) throw runtime_error("The heartbeat timer did not start");
     } catch (...) {
+        if (bootstrapped) {
+            try { manager({"launchctl","bootout",domain(),base+"/"+files.front().name},true); } catch (...) {}
+        }
         if (!mac && added == files.size()) {
             try { manager({"systemctl","--user","disable","--now",timer},true); } catch (...) {}
         }
