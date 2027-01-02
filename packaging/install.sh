@@ -19,7 +19,7 @@ die() {
     exit 1
 }
 
-version=0.6.9
+version=0.6.10
 repository=yipikaye-dev/vif
 bin_dir=${HOME:-}/.local/bin
 pin=

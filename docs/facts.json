@@ -1,5 +1,5 @@
 {
-  "version": "0.6.9",
+  "version": "0.6.10",
   "baseline": {
     "suite": "vif-smoke-v1",
     "task_count": 8,
@@ -10,7 +10,7 @@
     "stats", "telemetry", "web"
   ],
   "commands": [
-    "agg", "blob", "bugreport", "bypass", "check", "code_query", "daemon", "demo",
+    "agg", "blob", "bugreport", "bypass", "check", "code_query", "daemon", "debug", "demo",
     "discover", "doctor", "filter", "init", "locate", "mcp", "pack", "proxy", "read",
     "route", "run", "schema", "search", "service", "shell-init", "shield", "stats",
     "telemetry", "update", "web", "web_query", "wrap"

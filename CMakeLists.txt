@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(vif VERSION 0.6.9 LANGUAGES C CXX)
+project(vif VERSION 0.6.10 LANGUAGES C CXX)
 # CMake's project() accepts only the numeric part of a release.
 set(VIF_PRERELEASE "")
 set(VIF_VERSION "${PROJECT_VERSION}${VIF_PRERELEASE}")
